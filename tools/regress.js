@@ -6,7 +6,7 @@ const EXPORTS = `return {G,CH,BYCOST,CREEP0,COLS,ROWS,BENCH_N,MAX_ROUND,ODDS,PF,
   newUnit,resetGame,buyShop,reroll,buyXp,gainXp,mergeAll,sellUnit,sellValue,moveUnit,autoFill,optimizeBoard,showMeTheMoney,
   boardCount,allUnits,boardList,creepList,teamFighters,initFight,stepFight,simulate,startCombat,stepCombat,afterResult,
   incomeStep,nextRound,aiTurn,withPlayer,planMatches,resolveRound,processEliminations,applyAI,aliveAIs,genEnemy,
-  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,PATCHES,CH_BASE,starMul,STAR3,applyPatch,patchHtml,patchMarkdown,get PV(){return PATCH_V;},
+  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,PATCHES,CH_BASE,starMul,STAR3,NET,saveGame,loadSave,clearSave,applyPatch,patchHtml,patchMarkdown,get PV(){return PATCH_V;},
   hook(n,f){ if(n==='toast') toast=f; else if(n==='showOverlay') showOverlay=f; }};`;
 const js = html.match(/<script>([\s\S]*)<\/script>/)[1].replace('//__EXPORT__', EXPORTS);
 
@@ -472,6 +472,31 @@ T('3성 배율: 2성은 공통, 3성은 코스트가 높을수록 커지며 (5�
     eq(Math.round(f.maxhp), Math.round(c.hp * m[0]), 'hp'); eq(Math.round(f.ad), Math.round(c.ad * m[1]), 'ad'); eq(Math.round(f.sp), Math.round(c.sp * m[2]), 'sp');
   }
   A.applyPatch('1.3');
+});
+
+section('새로고침 이어하기');
+const memStore = () => { const m = {}; return { setItem: (k, v) => { m[k] = String(v); }, getItem: (k) => (k in m ? m[k] : null), removeItem: (k) => { delete m[k]; }, m }; };
+T('이어하기: 저장 -> 새 게임으로 초기화 -> 복원하면 골드/보드/벤치/AI/풀/라운드가 그대로', () => {
+  fresh(9); const st = memStore(); A.NET.nick = '테스터'; A.NET.playing = true;
+  G.round = 7; G.gold = 33; A.autoFill(); const snap = JSON.stringify([G.board, G.bench, G.gold, G.ai, G.pool, G.round, G.shop, G.matches, G.enemy]);
+  A.saveGame(st); ok(!!st.getItem('ta_save'), '저장됨');
+  A.resetGame(); ok(G.round === 1, '초기화됨');
+  eq(A.loadSave(st), '테스터'); eq(JSON.stringify([G.board, G.bench, G.gold, G.ai, G.pool, G.round, G.shop, G.matches, G.enemy]), snap); eq(G.phase, 'plan');
+  const ids = [...G.board, ...G.bench].filter(Boolean).map((u) => u.id); const nu = A.newUnit(0); ok(!ids.includes(nu.id), '새 유닛 id 가 기존과 겹치지 않음');
+  A.NET.playing = false;
+});
+T('이어하기: 전투 중/게임 종료/다른 사람 저장분은 저장·복원하지 않는다', () => {
+  fresh(10); const st = memStore(); A.NET.nick = '테스터'; A.NET.playing = true;
+  G.phase = 'combat'; A.saveGame(st); eq(st.getItem('ta_save'), null, '전투 중 저장 안 함');
+  G.phase = 'plan'; G.over = true; A.saveGame(st); eq(st.getItem('ta_save'), null, '종료 후 저장 안 함'); G.over = false;
+  A.saveGame(st); ok(!!st.getItem('ta_save'));
+  const d = JSON.parse(st.getItem('ta_save')); d.id = 'someoneelse1'; st.setItem('ta_save', JSON.stringify(d)); eq(A.loadSave(st), null, '다른 id 저장분 무시');
+  st.setItem('ta_save', '{깨진 json'); eq(A.loadSave(st), null, '깨진 저장분 무시');
+  A.saveGame(st); A.clearSave(st); eq(st.getItem('ta_save'), null, 'clearSave'); A.NET.playing = false;
+});
+T('이어하기: 복원 후에도 게임 진행(다음 라운드까지) 문제 없음', () => {
+  fresh(11); const st = memStore(); A.NET.nick = 'x'; A.NET.playing = true; G.round = 5; A.saveGame(st); A.resetGame(); A.loadSave(st);
+  A.startCombat(); let n = 0; while (G.phase === 'combat' && n++ < 5000) A.stepCombat(0.05); ok(G.phase === 'result'); A.afterResult(); ok(G.round === 6 || G.over); A.NET.playing = false;
 });
 
 section('패치');

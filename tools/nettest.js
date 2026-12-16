@@ -23,6 +23,8 @@ function make() {
 }
 let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS  ' : 'FAIL  ') + m); if (!c) fail++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (f, ms = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (f()) return true; } catch (_) {} await wait(250); } return false; };
+const realFetch = fetch; let bad = 0; global.fetch = async (...a) => { const r = await realFetch(...a); if (!r.ok) { bad++; console.log('  (HTTP ' + r.status + ' ' + String(a[0]).slice(-12) + ')'); } return r; };
 (async () => {
   const topic = 'https://ntfy.sh/ta-test-' + Math.random().toString(36).slice(2, 10);
   const A = make(), B = make();
@@ -54,5 +56,50 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // planMatches 에서 실제 플레이어 상대 적용
   B.resetGame(); B.G.round = 6; B.NET.enabled = true; let used = 0; for (let i = 0; i < 40; i++) { B.planMatches(); if (B.G.opp === -3) { used++; if (!/🌐/.test(B.G.enemy.name) || !B.G.enemy.list.length) used = -999; } }
   ok(used > 10, `planMatches: 실제 플레이어 상대 ${used}/40회`);
+
+  // ===== 방장 기능 (서명된 명령) =====
+  const { webcrypto: wc } = require('crypto');
+  const kp = await wc.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const privJ = JSON.stringify(await wc.subtle.exportKey('jwk', kp.privateKey)), pubJ = await wc.subtle.exportKey('jwk', kp.publicKey);
+  const topic2 = 'https://ntfy.sh/ta-test-' + Math.random().toString(36).slice(2, 10);
+  const mk = (nick) => { const X = make(); X.NET.base = topic2; X.NET.enabled = true; X.NET.hostPub = { kty: pubJ.kty, crv: pubJ.crv, x: pubJ.x, y: pubJ.y }; X.NET.pubKey = null; X.NET.nick = nick; return X; };
+  const H = mk('방장'), U1 = mk('유저1'), U2 = mk('유저2'); H.NET.id = 'hostid0001'; U1.NET.id = 'userid0001'; U2.NET.id = 'userid0002';
+  ok(!(await U1.NET.initHost('{"kty":"EC","crv":"P-256"}')) && !U1.NET.isHost, '엉뚱한 키로는 방장이 될 수 없음');
+  const other = await wc.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  ok(!(await U1.NET.initHost(JSON.stringify(await wc.subtle.exportKey('jwk', other.privateKey)))) && !U1.NET.isHost, '공개키와 맞지 않는 개인키는 거부');
+  ok(await H.NET.initHost(privJ) && H.NET.isHost, '올바른 개인키로 방장 등록');
+  U1.NET.getState = () => ({ st: 'lobby', round: 1, hp: 100, lv: 3 }); U2.NET.getState = () => ({ st: 'play', round: 4, hp: 61, lv: 5 });
+  for (const X of [H, U1, U2]) { X.NET.start(); X.NET.startBeat(); }
+  await waitFor(() => U1.NET.hostOnline() && U1.NET.users().length === 3 && H.NET.users().some((u) => u.nick === '유저2' && u.st === 'play'));
+  ok(U1.NET.hostOnline() && U1.NET.hostId === 'hostid0001', '유저가 방장 접속을 감지(서명된 하트비트)');
+  const names = U1.NET.users().map((u) => u.nick + (u.host ? '👑' : '')).sort().join(',');
+  ok(names === '방장👑,유저1,유저2', '접속자 목록 실시간 공유: ' + names);
+  ok(H.NET.users().some((u) => u.nick === '유저2' && u.st === 'play' && u.round === 4 && u.hp === 61), '방장이 유저 상태(라운드/체력) 확인');
+  ok(!U1.NET.running(), '시작 전에는 대기 상태');
+  // 위조 명령 거부
+  let forced = false; U1.NET.onKicked = () => { forced = true; };
+  await fetch(topic2 + '-ctl', { method: 'POST', body: JSON.stringify({ k: 'ctl', type: 'kick', t: Date.now(), id: 'userid0001', n: '유저1', sig: Buffer.alloc(64, 1).toString('base64') }) });
+  await fetch(topic2 + '-ctl', { method: 'POST', body: JSON.stringify({ k: 'ctl', type: 'start', t: Date.now(), id: '', n: '', sig: Buffer.alloc(64, 2).toString('base64') }) });
+  await wait(2500);
+  ok(!forced && !U1.NET.kicked && !U1.NET.running(), '서명 없는 강퇴/시작 명령은 무시');
+  // 게임 시작
+  let started = false; U1.NET.onCtl = () => { if (U1.NET.running()) started = true; };
+  await H.NET.sign('start'); await waitFor(() => U1.NET.running() && U2.NET.running());
+  ok(U1.NET.running() && U2.NET.running() && started, '방장이 시작하면 모든 접속자가 시작 신호 수신');
+  // 강퇴
+  await H.NET.sign('kick', { id: 'userid0002', n: '유저2' }); await waitFor(() => U2.NET.kicked);
+  ok(U2.NET.kicked && !U1.NET.kicked, '강퇴 대상만 강퇴됨');
+  // 새로고침 후에도 강퇴 유지 (같은 id 로 재접속)
+  const U2b = mk('유저2'); U2b.NET.id = 'userid0002'; U2b.NET.start(); await waitFor(() => U2b.NET.kicked);
+  ok(U2b.NET.kicked, '강퇴된 사람이 새로고침해도 다시 강퇴 상태');
+  const U2c = mk('다른닉'); U2c.NET.id = 'userid0009'; U2c.NET.start(); await wait(3000);
+  ok(!U2c.NET.kicked, '다른 사람은 영향 없음');
+  // 새 로비: 강퇴/시작 초기화, 과거 start 를 재전송해도 되살아나지 않음
+  await H.NET.sign('reset'); await waitFor(() => !U1.NET.running());
+  ok(!U1.NET.running() && U1.NET.state.bans.length === 0, '새 로비로 초기화: 대기 상태 + 강퇴 해제');
+  const oldStart = H.NET.ctl.find((c) => c.type === 'start');
+  await fetch(topic2 + '-ctl', { method: 'POST', body: JSON.stringify({ k: 'ctl', type: 'start', t: oldStart.t, id: '', n: '', sig: oldStart.sig }) });
+  const U3 = mk('유저3'); U3.NET.id = 'userid0003'; U3.NET.start(); await wait(4000);
+  ok(!U3.NET.running() && !U3.NET.kicked, '새로 들어온 사람은 이전 시작/강퇴 기록에 영향받지 않음(과거 명령 재전송 무시)');
   process.exit(fail ? 1 : 0);
 })();
