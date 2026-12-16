@@ -349,7 +349,7 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 function onFit(s) { renderer.setPixelRatio(Math.min(3, (window.devicePixelRatio || 1) * s)); renderer.setSize(GLW, GLH); }
-resetGame(); refresh();
+resetGame(); refresh(); initNick();
 fitApp(); window.addEventListener('resize', fitApp);
 requestAnimationFrame(loop);
 //__EXPORT__
