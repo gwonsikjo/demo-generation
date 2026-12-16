@@ -232,6 +232,7 @@ function resetGame() {
     speed: 1, drag: null, hover: null, ctime: 0, resultT: 0, banner: '', over: false, logs: [], mouse: { x: 0, y: 0 },
     quiet: false, noFx: false, ai: [], matches: [], opp: -1, prevOpp: -1, place: 0
   });
+  initPool();
   rollShop();
   G.ai = makeAIs();
   G.ai.forEach((p) => aiTurn(p, false));
@@ -259,14 +260,43 @@ function rollCost(level) {
   for (let i = 0; i < 5; i++) { r -= o[i]; if (r < 0) return i + 1; }
   return 1;
 }
+// ---------- 공동 유닛 풀 (8명이 함께 나눠 쓴다) ----------
+const POOL_SIZE = [0, 29, 22, 18, 12, 10]; // 코스트별 유닛 한 종류당 장수
+const copiesOf = (u) => Math.pow(3, u.star - 1); // 2성 = 3장, 3성 = 9장
+function initPool() { G.pool = CH.map((c) => (c.cost > 0 ? POOL_SIZE[c.cost] : 0)); }
+function returnShop() { for (const c of G.shop) if (c != null) G.pool[c]++; G.shop = []; } // 안 산 상점 유닛은 풀로 되돌아간다
+function returnToPool(p) { // 탈락한 플레이어의 유닛과 상점을 모두 풀로 돌려준다
+  [...p.board, ...p.bench].forEach((u) => { if (u) G.pool[u.c] += copiesOf(u); });
+  p.shop.forEach((c) => { if (c != null) G.pool[c]++; });
+  p.board.fill(null); p.bench.fill(null); p.shop = [];
+}
+function drawChamp(cost) { // 풀에 남은 장수에 비례해 뽑는다
+  const list = BYCOST[cost].filter((i) => G.pool[i] > 0);
+  if (!list.length) return null;
+  let r = Math.random() * list.reduce((s, i) => s + G.pool[i], 0);
+  for (const i of list) { r -= G.pool[i]; if (r < 0) return i; }
+  return list[list.length - 1];
+}
 function rollShop() {
-  G.shop = [];
-  for (let i = 0; i < 5; i++) { const list = BYCOST[rollCost(G.level)]; G.shop.push(list[rnd(list.length)]); }
+  returnShop();
+  const odds = ODDS[Math.min(9, Math.max(3, G.level))];
+  for (let i = 0; i < 5; i++) {
+    let c = drawChamp(rollCost(G.level));
+    if (c == null) { // 그 코스트가 바닥났으면 다른 코스트(가능하면 이 레벨에서 나올 수 있는 것)에서 뽑는다
+      const open = [1, 2, 3, 4, 5].filter((n) => BYCOST[n].some((j) => G.pool[j] > 0));
+      const pref = open.filter((n) => odds[n - 1] > 0), cs = pref.length ? pref : open;
+      if (cs.length) c = drawChamp(cs[rnd(cs.length)]);
+    }
+    if (c == null) { G.shop.push(null); continue; }
+    G.pool[c]--; G.shop.push(c);
+  }
 }
 function benchFree() { return G.bench.findIndex((u) => !u); }
 function wouldMerge(c) { return allUnits().filter((e) => e.u.c === c && e.u.star === 1).length >= 2; }
+// 상점(새로고침/구매)은 전투 중과 결과 화면에서도 쓸 수 있다. 유닛 이동/판매/경험치 구매는 준비 단계 전용
+const shopOpen = () => G.phase === 'plan' || G.phase === 'combat' || G.phase === 'result';
 function buyShop(i) {
-  if (G.phase !== 'plan') return;
+  if (!shopOpen()) return;
   const c = G.shop[i]; if (c == null) return;
   const cost = CH[c].cost;
   if (G.gold < cost) return toast('골드가 부족합니다');
@@ -302,7 +332,7 @@ function mergeAll() {
   return merged;
 }
 function reroll() {
-  if (G.phase !== 'plan') return;
+  if (!shopOpen()) return;
   if (G.gold < 2) return toast('골드가 부족합니다');
   G.gold -= 2; rollShop(); refresh();
 }
@@ -326,7 +356,7 @@ function showMeTheMoney() {
 function sellUnit(slot) {
   if (G.phase !== 'plan') return;
   const u = getSlot(slot); if (!u) return;
-  G.gold += sellValue(u); setSlot(slot.kind, slot.i, null);
+  G.gold += sellValue(u); setSlot(slot.kind, slot.i, null); G.pool[u.c] += copiesOf(u);
   log(`${CH[u.c].name} ${u.star}성 판매 (+${sellValue(u)}💰)`); refresh();
 }
 function moveUnit(from, to) {
@@ -827,7 +857,7 @@ function processEliminations(aliveBefore) { // 이번 라운드에 체력이 0 �
   dying.sort((a, b) => a.hp - b.hp);
   let rank = aliveBefore;
   for (const d of dying) {
-    if (d.p) { d.p.alive = false; d.p.hp = 0; d.p.rank = rank; log(`💀 ${d.p.icon}${d.p.name} 탈락 (${rank}위)`); }
+    if (d.p) { d.p.alive = false; d.p.hp = 0; d.p.rank = rank; returnToPool(d.p); log(`💀 ${d.p.icon}${d.p.name} 탈락 (${rank}위)`); }
     else { G.place = rank; log(`💀 내가 탈락했습니다 (${rank}위)`); }
     rank--;
   }
@@ -874,7 +904,7 @@ function renderShop() {
       const c = CH[ci];
       d.className = 'card' + (G.gold < c.cost ? ' poor' : '');
       d.style.borderColor = COST_COL[c.cost];
-      d.innerHTML = `<div class="tr">${traitsOf(c)}</div><div class="em">${c.emoji}</div><div class="nm">${c.name}</div><div class="pr">💰 ${c.cost}</div>`;
+      d.innerHTML = `<div class="tr">${traitsOf(c)}</div><div class="em">${c.emoji}</div><div class="nm">${c.name}</div><div class="pr">💰 ${c.cost} <span class="sub" style="font-weight:normal" title="공동 풀에 남은 장수 (이 카드 제외)">· 남은 ${G.pool[ci]}</span></div>`;
       d.addEventListener('click', () => buyShop(i));
       d.addEventListener('mouseenter', () => showInfo(ci, 1));
     }
@@ -926,9 +956,10 @@ function refresh() {
   $('streakTxt').textContent = G.streak > 0 ? `🔥 ${G.streak}연승` : G.streak < 0 ? `🥶 ${-G.streak}연패` : '-';
   $('boardTxt').textContent = `배치 ${boardCount()}/${G.level}`;
   const plan = G.phase === 'plan';
-  $('btnReroll').disabled = !plan || G.gold < 2; $('btnXp').disabled = !plan || G.gold < 4 || G.level >= 9;
+  $('btnReroll').disabled = !shopOpen() || G.gold < 2; $('btnXp').disabled = !plan || G.gold < 4 || G.level >= 9;
   $('btnGo').disabled = !plan; $('btnAuto').disabled = !plan; $('btnOpt').disabled = !plan;
   $('btnLock').textContent = G.locked ? '🔒 상점 잠금됨' : '🔓 상점 잠금';
+  $('btnSpeed').textContent = '속도 x' + G.speed;
   $('oddsLine').innerHTML = oddsLineHtml();
   if (G.modal && G.mtab !== 'syn') modalTab(G.mtab); // 열려 있는 동안 레벨이 오르면 현재 레벨 표시 갱신
   renderTraits(); renderShop(); onLog();
@@ -946,7 +977,8 @@ function oddsHtml() {
   }).join('');
   return `<table><tr><th>레벨</th>${head}</tr>${rows}</table>
     <div class="sub" style="margin-top:12px;font-size:12px;line-height:1.8">
-      · 상점 5칸은 각각 독립적으로 코스트를 뽑고, 같은 코스트 안에서는 모든 유닛이 같은 확률로 나옵니다.<br>
+      · 상점 5칸은 각각 독립적으로 코스트를 뽑고, 같은 코스트 안에서는 <b>공동 풀에 남은 장수에 비례</b>해 나옵니다.<br>
+      · 8명이 하나의 <b>공동 유닛 풀</b>을 나눠 씁니다. 유닛 한 종류당 1코스트 ${POOL_SIZE[1]}장 · 2코스트 ${POOL_SIZE[2]}장 · 3코스트 ${POOL_SIZE[3]}장 · 4코스트 ${POOL_SIZE[4]}장 · 5코스트 ${POOL_SIZE[5]}장. 상점에 뜨거나 구매하면 풀에서 빠지고, 새로고침·판매·탈락 시 풀로 돌아옵니다 (2성 = 3장, 3성 = 9장). 누군가 한 유닛을 많이 모으면 다른 사람은 그 유닛을 구하기 어려워집니다.<br>
       · 시작 레벨은 3이며, 경험치(라운드마다 +2, 구매 4💰 = +4 XP)로 레벨이 오릅니다. 레벨 = 보드에 놓을 수 있는 유닛 수입니다.<br>
       · 새로고침 2💰. 이자는 10골드마다 +1 (최대 50골드 = +5). 현재 레벨에서 개별 유닛이 한 칸에 나올 확률은 「유닛 도감」 탭에서 볼 수 있습니다.</div>`;
 }
@@ -954,15 +986,17 @@ function dexHtml() {
   const o = curOdds(), lv = Math.min(9, Math.max(3, G.level));
   const rows = [];
   for (let n = 1; n <= 5; n++) for (const i of BYCOST[n]) {
-    const c = CH[i], p = o[n - 1] / BYCOST[n].length, ab = ABIL[c.ab];
+    const tot = BYCOST[n].reduce((s, j) => s + G.pool[j], 0); // 풀에 남은 장수에 비례해 나온다
+    const c = CH[i], p = tot ? o[n - 1] * G.pool[i] / tot : 0, ab = ABIL[c.ab];
     rows.push(`<tr><td style="color:${COST_COL[n]};font-weight:bold">${n}💰</td>
       <td style="font-size:16px">${c.emoji}</td><td><b>${c.name}</b></td><td>${traitsOf(c)}</td>
       <td>${c.hp}</td><td>${c.ad}</td><td>${c.as.toFixed(2)}</td><td>${c.range}</td><td>${c.armor}</td><td>${c.start}/${c.mana}</td>
       <td><b style="color:#7fd1ff">${ab.n}</b> <span class="sub">${ab.f(c.sp)}</span></td>
-      <td style="color:${p ? '#e8eaf0' : '#555'}">${p ? p.toFixed(1) + '%' : '-'}</td></tr>`);
+      <td style="color:${p ? '#e8eaf0' : '#555'}">${p ? p.toFixed(1) + '%' : '-'}</td>
+      <td style="color:${G.pool[i] <= POOL_SIZE[n] * 0.3 ? '#ff9f43' : '#e8eaf0'}">${G.pool[i]}/${POOL_SIZE[n]}</td></tr>`);
   }
   return `<div class="sub" style="margin-bottom:8px">표의 능력치는 1성 기준입니다. 2성은 체력 x1.8 / 공격력 x1.5 / 주문력 x1.8, 3성은 체력 x3.24 / 공격력 x2.25 / 주문력 x3.24 입니다. (시너지 보너스 미포함)</div>
-    <table><tr><th>코스트</th><th></th><th>이름</th><th>시너지</th><th>체력</th><th>공격력</th><th>공속</th><th>사거리</th><th>방어력</th><th>마나</th><th>스킬</th><th>Lv.${lv} 한 칸당 확률</th></tr>${rows.join('')}</table>`;
+    <table><tr><th>코스트</th><th></th><th>이름</th><th>시너지</th><th>체력</th><th>공격력</th><th>공속</th><th>사거리</th><th>방어력</th><th>마나</th><th>스킬</th><th>Lv.${lv} 한 칸당 확률</th><th>풀 남은 장수</th></tr>${rows.join('')}</table>`;
 }
 function synHtml() {
   const rows = Object.keys(TRAITS).map((k) => {
@@ -1322,7 +1356,8 @@ window.addEventListener('keydown', (e) => {
 });
 $('btnReroll').onclick = reroll; $('btnXp').onclick = buyXp; $('btnGo').onclick = startCombat; $('btnAuto').onclick = autoFill; $('btnOpt').onclick = optimizeBoard; $('btnMoney').onclick = showMeTheMoney;
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
-$('btnSpeed').onclick = () => { G.speed = G.speed === 1 ? 2 : G.speed === 2 ? 3 : 1; $('btnSpeed').textContent = '속도 x' + G.speed; };
+const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
+$('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
 $('btnRestart').onclick = () => { $('overlay').classList.remove('show'); resetGame(); refresh(); };
 
 // ---------- 메인 루프 ----------

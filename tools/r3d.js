@@ -317,7 +317,8 @@ window.addEventListener('keydown', (e) => {
 });
 $('btnReroll').onclick = reroll; $('btnXp').onclick = buyXp; $('btnGo').onclick = startCombat; $('btnAuto').onclick = autoFill; $('btnOpt').onclick = optimizeBoard; $('btnMoney').onclick = showMeTheMoney;
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
-$('btnSpeed').onclick = () => { G.speed = G.speed === 1 ? 2 : G.speed === 2 ? 3 : 1; $('btnSpeed').textContent = '속도 x' + G.speed; };
+const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
+$('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
 $('btnRestart').onclick = () => { $('overlay').classList.remove('show'); resetGame(); refresh(); };
 
 // ---------- 메인 루프 ----------
