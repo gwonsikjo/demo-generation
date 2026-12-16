@@ -734,13 +734,16 @@ function aiTurn(p, income) {
     if (!G.locked) rollShop();
     const r = G.round;
     const target = Math.min(9, Math.max(3, 3 + Math.floor((r - 1) / 2.6) + p.lvBias - (p.skill < 0.7 ? 1 : 0)));
-    // 초반(1~3R)은 전부 사용, 이후엔 이자 구간을 지키다가 saveUntil 부터 풀어서 굴린다. 체력이 낮으면 올인
-    const reserve = () => (r <= 3 || G.hp < 50 ? 0 : r < p.saveUntil ? p.reserve : 10);
+    const urgent = () => G.hp < 50 || G.level < target - 1;   // 체력이 낮거나 레벨이 많이 뒤처졌을 때만 이자를 깬다
+    // 초반(1~3R)은 전부 사용, 이후엔 이자 구간(50골드)을 지키다가 saveUntil 부터 풀어서 굴린다. 급하면 이자도 포기
+    const reserve = () => (r <= 3 || urgent() ? 0 : r < p.saveUntil ? Math.max(p.reserve, 20) : 10);
+    // 소액 지출이 이자 구간(10골드 단위) 바로 아래로 떨어뜨리면 아깝다: 급하지 않으면 건너뜀
+    const wastes = (cost) => !urgent() && r > 3 && G.gold >= 10 && G.gold % 10 < cost && Math.floor((G.gold - cost) / 10) < Math.floor(G.gold / 10) && G.gold - cost >= 0 && G.gold - cost < 50;
     aiBuy(reserve());
     while (G.level < target && G.level < 9 && G.gold - 4 >= (G.level < target - 1 ? 0 : reserve())) { G.gold -= 4; gainXp(4); }
     let rolls = 0;
     const maxRolls = Math.round(2 + 8 * p.skill);
-    while (G.gold - 2 >= reserve() && rolls < maxRolls) { G.gold -= 2; rollShop(); aiBuy(reserve()); rolls++; }
+    while (G.gold - 2 >= reserve() && rolls < maxRolls && !wastes(2)) { G.gold -= 2; rollShop(); aiBuy(reserve()); rolls++; }
     mergeAll(); aiTrim();
     if (Math.random() < 0.4 + 0.6 * p.skill) optimizeBoard();   // 실력이 낮은 AI는 가끔 최적 배치를 놓치고 단순 배치만 한다
     else { autoFill(); }
@@ -751,7 +754,8 @@ function aiScore(c) { // 이 유닛을 사고 싶은 정도: 중복 보유(승�
   const mine = allUnits(), owned = mine.filter((e) => e.u.c === c), held = new Set(mine.map((e) => e.u.c));
   let syn = 0;
   for (const t of [CH[c].origin, CH[c].cls]) { let n = 0; held.forEach((h) => { if (CH[h].origin === t || CH[h].cls === t) n++; }); syn += Math.min(n, 4); }
-  return { score: owned.length * 25 + CH[c].cost * 6 + syn * 5, completes: owned.filter((e) => e.u.star === 1).length >= 2 }; // 3번째 -> 승급
+  const stray = owned.length === 0 && syn === 0 && CH[c].cost >= 4 && held.size >= 3 ? 14 : 0; // 시너지와 무관한 고코스트는 감점
+  return { score: owned.length * 25 + CH[c].cost * 6 + syn * 5 - stray, completes: owned.filter((e) => e.u.star === 1).length >= 2 }; // 3번째 -> 승급
 }
 function aiBuy(reserve) {
   const cands = G.shop.map((c, i) => (c == null ? null : { i, c, cost: CH[c].cost, ...aiScore(c) })).filter(Boolean)
@@ -765,9 +769,14 @@ function aiBuy(reserve) {
     buyShop(e.i);
   }
 }
+function aiKeep(u) { // 팔기 아까운 정도: 전투력 + 보유 유닛과 겹치는 시너지(보드/벤치 모두)
+  let syn = 0; const tr = [CH[u.c].origin, CH[u.c].cls];
+  allUnits().forEach((e) => { if (e.u !== u && e.u.c !== u.c && tr.some((t) => CH[e.u.c].origin === t || CH[e.u.c].cls === t)) syn++; });
+  return unitPower(u) + Math.min(syn, 4) * 3;
+}
 function aiWeakestSingle() { // 같은 유닛이 하나뿐인 벤치 유닛 중 가장 약한 것
   const cnt = {}; allUnits().forEach((e) => { cnt[e.u.c] = (cnt[e.u.c] || 0) + 1; });
-  const list = G.bench.map((u, i) => ({ u, i })).filter((e) => e.u && cnt[e.u.c] < 2).sort((a, b) => unitPower(a.u) - unitPower(b.u));
+  const list = G.bench.map((u, i) => ({ u, i })).filter((e) => e.u && cnt[e.u.c] < 2).sort((a, b) => aiKeep(a.u) - aiKeep(b.u));
   return list[0] || null;
 }
 function aiMakeRoom(c) { // 벤치가 가득 찼을 때 새 유닛보다 약한 유닛을 팔아 자리를 만든다
@@ -828,14 +837,29 @@ function resolveRound(humanWin, myAlive) {
       if (m.b != null) {
         const B = G.ai[m.b - 1], r = simulate(boardList(A.board, false), boardList(B.board, true));
         applyAI(A, r.win, r.a1); applyAI(B, !r.win, r.a0);
+        m.res = { win: r.win, dmg: dmgFor(r.win ? r.a0 : r.a1) };
       } else {
         const src = m.ghostOf === 0 ? G.board : G.ai[m.ghostOf - 1].board;
         const r = simulate(boardList(A.board, false), boardList(src, true));
         applyAI(A, r.win, r.a1);
+        m.res = { win: r.win, dmg: r.win ? 0 : dmgFor(r.a1) };
       }
     }
   }
+  logRoundResults();
   processEliminations(aliveBefore);
+}
+function logRoundResults() { // 사람의 전투 이후, 이번 라운드 다른 대결 결과를 한 줄로 요약
+  if (G.round <= 3) return;
+  const parts = [];
+  for (const m of G.matches) {
+    const A = G.ai[m.a - 1], hpB = m.b != null ? G.ai[m.b - 1] : null;
+    if (m.res == null) continue;
+    const w = m.res.win ? A : hpB, l = m.res.win ? hpB : A;
+    if (w && l) parts.push(`${w.name} ▶ ${l.name}(-${m.res.dmg})`);
+    else if (w) parts.push(`${w.name} 분신전 승`); else parts.push(`${A.name} 분신전 패`);
+  }
+  if (parts.length) log(`📋 R${G.round} 결과: ${parts.join(', ')}`);
 }
 function processEliminations(aliveBefore) { // 이번 라운드에 체력이 0 이하가 된 플레이어들을 체력이 낮은 순으로 순위 확정
   const dying = G.ai.filter((p) => p.alive && p.hp <= 0).map((p) => ({ p, hp: p.hp }));
