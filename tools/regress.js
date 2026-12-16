@@ -6,7 +6,7 @@ const EXPORTS = `return {G,CH,BYCOST,CREEP0,COLS,ROWS,BENCH_N,MAX_ROUND,ODDS,PF,
   newUnit,resetGame,buyShop,reroll,buyXp,gainXp,mergeAll,sellUnit,sellValue,moveUnit,autoFill,optimizeBoard,showMeTheMoney,
   boardCount,allUnits,boardList,creepList,teamFighters,initFight,stepFight,simulate,startCombat,stepCombat,afterResult,
   incomeStep,nextRound,aiTurn,withPlayer,planMatches,resolveRound,processEliminations,applyAI,aliveAIs,genEnemy,
-  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,PATCHES,CH_BASE,applyPatch,patchHtml,patchMarkdown,get PV(){return PATCH_V;},
+  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,PATCHES,CH_BASE,starMul,STAR3,applyPatch,patchHtml,patchMarkdown,get PV(){return PATCH_V;},
   hook(n,f){ if(n==='toast') toast=f; else if(n==='showOverlay') showOverlay=f; }};`;
 const js = html.match(/<script>([\s\S]*)<\/script>/)[1].replace('//__EXPORT__', EXPORTS);
 
@@ -462,6 +462,18 @@ T('renderRank/refresh 가 8인 상태(탈락자 포함)에서 예외 없이 동�
   fresh(70); G.ai[0].alive = false; G.ai[0].rank = 8; G.ai[1].hp = -3; G.hp = 0; G.place = 7; G.opp = 3; A.renderRank(); G.quiet = false;
 });
 
+T('3성 배율: 2성은 공통, 3성은 코스트가 높을수록 커지며 (5코 3성 > 단순 1.8² 비례) 전투 유닛에 반영된다', () => {
+  eq(A.starMul(1, 1), [1, 1, 1]); for (let n = 1; n <= 5; n++) eq(A.starMul(n, 2), [1.8, 1.5, 1.8]);
+  let prev = 0; for (let n = 1; n <= 5; n++) { const m = A.starMul(n, 3); ok(m[0] > prev, n + '코 체력 증가'); prev = m[0]; ok(m[0] >= 1.8 * 1.8 && m[1] >= 1.5 * 1.5 && m[2] >= 1.8 * 1.8, n + '코 3성은 제곱 이상'); }
+  ok(A.starMul(5, 3)[0] > 3.24 * 1.5 && A.starMul(5, 3)[2] >= 7, '5코 3성 큰 폭 강화');
+  A.applyPatch('1.2'); eq(A.starMul(5, 3), [3.24, 2.25, 3.24], '1.2 이하는 기존 배율'); A.applyPatch('1.3'); fresh(5);
+  for (const [ci, st] of [[0, 3], [A.BYCOST[5][0], 3], [A.BYCOST[5][0], 2]]) {
+    const c = CH[ci], f = A.teamFighters([{ s: { c: ci, star: st }, x: 3, y: 5 }], 0)[0], m = A.starMul(c.cost, st);
+    eq(Math.round(f.maxhp), Math.round(c.hp * m[0]), 'hp'); eq(Math.round(f.ad), Math.round(c.ad * m[1]), 'ad'); eq(Math.round(f.sp), Math.round(c.sp * m[2]), 'sp');
+  }
+  A.applyPatch('1.3');
+});
+
 section('패치');
 // 기대값은 구현과 별개로 다시 계산한다 (누적 적용)
 function expectedStats(v) {
@@ -487,7 +499,7 @@ for (const p of A.PATCHES) T(`패치 ${p.v}: 22종 능력치가 누적 기대값
 T('패치: 1.0 으로 되돌리면 기본 능력치 그대로, 크립(몬스터)은 어떤 패치에도 불변', () => {
   A.applyPatch('1.2'); A.applyPatch('1.0');
   A.CH_BASE.forEach((b, i) => eq(CH[i], b, b.name));
-  A.applyPatch('1.2'); for (let i = A.CREEP0; i < CH.length; i++) eq(CH[i].hp, 300);
+  A.applyPatch('1.3'); for (let i = A.CREEP0; i < CH.length; i++) eq(CH[i].hp, 300);
 });
 T('패치: 변경된 유닛만 바뀐다 (1.0 -> 1.2 에서 변경 없는 유닛은 동일)', () => {
   const last = A.PATCHES[A.PATCHES.length - 1], names = new Set();
@@ -499,7 +511,7 @@ T('패치: 변경된 유닛만 바뀐다 (1.0 -> 1.2 에서 변경 없는 유닛
   });
 });
 T('패치: 전투 유닛(fighter)에 패치된 체력/공격력이 반영된다', () => {
-  for (const v of ['1.0', '1.1', '1.2']) {
+  for (const v of ['1.0', '1.1', '1.2', '1.3']) {
     A.applyPatch(v); fresh(); const ci = 0, f = A.teamFighters([{ s: { c: ci, star: 1 }, x: 3, y: 5 }], 0)[0];
     eq(Math.round(f.maxhp), CH[ci].hp, v + ' hp'); eq(Math.round(f.ad), CH[ci].ad, v + ' ad');
   }
@@ -508,7 +520,7 @@ T('패치: 전투 유닛(fighter)에 패치된 체력/공격력이 반영된다'
   ok(b > a, '1.1 에서 1코스트 체력 상향');
 });
 T('패치: 패치 전환 후에도 게임 진행(전투 시뮬레이션)에 문제 없음', () => {
-  for (const v of ['1.0', '1.1', '1.2']) { A.applyPatch(v); fresh(7); const r = A.simulate([{ s: { c: 3, star: 1 }, x: 3, y: 5 }], [{ s: { c: 4, star: 1 }, x: 3, y: 2 }]); ok(typeof r.win === 'boolean', v); }
+  for (const v of ['1.0', '1.1', '1.2', '1.3']) { A.applyPatch(v); fresh(7); const r = A.simulate([{ s: { c: 3, star: 1 }, x: 3, y: 5 }], [{ s: { c: 4, star: 1 }, x: 3, y: 2 }]); ok(typeof r.win === 'boolean', v); }
 });
 T('패치: 패치노트 화면에 모든 변경 유닛/등급이 표시된다', () => {
   for (const p of A.PATCHES) {
