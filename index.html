@@ -27,7 +27,7 @@ body{background:#0b0e14;color:#e8eaf0;font-family:'Malgun Gothic','Apple SD Goth
 .rk .hb{flex:1;height:5px;background:#2a3040;border-radius:3px;overflow:hidden}
 .rk .hb i{display:block;height:100%}
 .rk b{width:26px;text-align:right;font-size:11px}
-.rk{cursor:pointer}.rk.dead{cursor:default}.rk:hover{background:#222b44}.rk.vw{outline:1px solid #ffd24a}.rk .lv{color:#9fb0e0;font-size:9px}#viewTag{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);background:#7a5a10dd;color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;cursor:pointer;z-index:5;white-space:nowrap}
+.rk{cursor:pointer}.rk.dead{cursor:default}.rk:hover{background:#222b44}.rk.vw{outline:1px solid #ffd24a}.rk .lv{color:#9fb0e0;font-size:9px}#obsTag{display:none;position:absolute;left:50%;top:32px;transform:translateX(-50%);background:#243a66ee;color:#fff;padding:4px 12px;border-radius:12px;font-size:12px;z-index:5;white-space:nowrap;border:1px solid #5b8def}#viewTag{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);background:#7a5a10dd;color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;cursor:pointer;z-index:5;white-space:nowrap}
 .cbx{background:#222b44;color:#e8eaf0;border:1px solid #3b4568;border-radius:5px;padding:3px 8px;cursor:pointer;font-size:12px}.cbx.on{background:#3b5aa8;border-color:#7fa0ff}.cbx.go{background:#2a8a55;border-color:#5fe08a;padding:8px 18px;font-size:14px}.cbx:disabled{opacity:.4;cursor:default}
 .netline{font-size:10px;color:#9fb0e0;cursor:pointer;margin:-2px 0 4px}.netline:hover{text-decoration:underline}
 #nickOv{position:fixed;inset:0;background:#05070dee;display:flex;align-items:center;justify-content:center;z-index:150}
@@ -124,7 +124,7 @@ button.go:hover{background:#3a9962}
     </div>
     <div id="center">
       <canvas id="cv" width="560" height="540"></canvas>
-      <div id="banner"></div><div id="viewTag"></div>
+      <div id="banner"></div><div id="viewTag"></div><div id="obsTag"></div>
     </div>
     <div id="right">
       <div id="info" class="panel"><h3>유닛 정보</h3><div class="sub">유닛 위에 마우스를 올려보세요.<br><br>
@@ -160,7 +160,7 @@ button.go:hover{background:#3a9962}
 <div id="lobbyOv" class="hide"><div id="lobbyBox"><h1>🏟️ 대기실</h1><div id="lobbyMsg" class="sub"></div><div id="lobbyList"></div><button id="lobbyGo" style="display:none"></button><div class="sub">접속자 목록은 실시간으로 갱신됩니다.</div></div></div>
 <div id="kickOv" class="hide"><div id="nickBox"><h1>🚫 강퇴되었습니다</h1><div class="sub">방장에 의해 게임에서 퇴장되었습니다.<br>방장이 새 로비를 열면 다시 참여할 수 있습니다.</div></div></div>
 <div id="toast"></div>
-<div id="overlay"><h1 id="ovTitle"></h1><div id="ovSub" style="font-size:18px"></div><button id="btnRestart">다시 시작</button></div>
+<div id="overlay"><h1 id="ovTitle"></h1><div id="ovSub" style="font-size:18px"></div><button id="btnSpec" style="display:none">관전 계속</button> <button id="btnRestart">다시 시작</button></div>
 
 <script>
 'use strict';
@@ -263,6 +263,11 @@ function applyPatch(v) {
 applyPatch(PATCH_V);
 
 const rnd = (n) => Math.floor(Math.random() * n);
+// 멀티플레이: 모든 접속자의 화면에서 같은 전투 결과가 나오도록 전투에는 시드 난수를 쓴다 (solo 에서는 G.crng 가 없어 Math.random)
+const mulberry = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const hashSeed = (...xs) => { const str = xs.join('|'); let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
+const crand = () => (G.crng || Math.random)();
+function withSeed(seed, fn) { const o = Math.random; Math.random = mulberry(seed); try { return fn(); } finally { Math.random = o; } }
 let uid = 0;
 const newUnit = (c, star = 1) => ({ id: ++uid, c, star });
 
@@ -273,7 +278,7 @@ function resetGame() {
     board: Array(COLS * ROWS).fill(null), bench: Array(BENCH_N).fill(null),
     shop: [], locked: false, phase: 'plan', timer: 30, fighters: [], fx: [], enemy: null,
     speed: 1, drag: null, hover: null, ctime: 0, resultT: 0, banner: '', over: false, logs: [], mouse: { x: 0, y: 0 },
-    view: 0, combo: null, sims: [], aliveBefore: 8, quiet: false, noFx: false, ai: [], matches: [], opp: -1, prevOpp: -1, place: 0
+    view: 0, combo: null, mp: null, observer: false, spec: false, flip: false, crng: null, myRng: null, endMsg: '', sims: [], aliveBefore: 8, quiet: false, noFx: false, ai: [], matches: [], opp: -1, prevOpp: -1, place: 0
   });
   initPool();
   rollShop();
@@ -337,7 +342,7 @@ function rollShop() {
 function benchFree() { return G.bench.findIndex((u) => !u); }
 function wouldMerge(c) { return allUnits().filter((e) => e.u.c === c && e.u.star === 1).length >= 2; }
 // 상점(새로고침/구매)은 전투 중과 결과 화면에서도 쓸 수 있다. 유닛 이동/판매/경험치 구매는 준비 단계 전용
-const shopOpen = () => G.phase === 'plan' || G.phase === 'combat' || G.phase === 'result';
+const shopOpen = () => !G.observer && !G.spec && (G.phase === 'plan' || G.phase === 'wait' || G.phase === 'combat' || G.phase === 'result');
 function buyShop(i) {
   if (!shopOpen()) return;
   const c = G.shop[i]; if (c == null) return;
@@ -391,6 +396,7 @@ function buyXp() {
   G.gold -= 4; gainXp(4); refresh();
 }
 function showMeTheMoney() {
+  if (G.mp) return toast('멀티플레이에서는 사용할 수 없습니다');
   if (G.over) return;
   G.gold += 100;
   log('💸 show me the money! +100💰'); toast('💸 +100 골드!');
@@ -534,7 +540,7 @@ function mkFighter(s, team, x, y, counts) {
   const f = {
     team, c, star: st, x, y, ad: c.ad * sm[1] * (s.am || 1), as: c.as, range: c.range, armor: c.armor,
     maxhp: c.hp * sm[0] * (s.hm || 1), mana: c.start, maxMana: c.mana, sp: c.sp * sm[2], ab: c.ab,
-    cd: 0.2 + Math.random() * 0.4, stun: 0, shield: 0, shT: 0, buffT: 0, dmgRed: 0, crit: 0, critMult: 1.75,
+    cd: 0.2 + crand() * 0.4, stun: 0, shield: 0, shT: 0, buffT: 0, dmgRed: 0, crit: 0, critMult: 1.75,
     lifesteal: 0, regen: 0, iceStun: 0, trueDmg: 0, spMult: 1, alive: true, tgt: null, retarget: 0, flash: 0, dieT: 0
   };
   f.hp = f.maxhp;
@@ -588,6 +594,7 @@ function initFight() { // 암살자 돌진
   }
 }
 function startCombat() {
+  if (G.mp) return mpReady();
   if (G.phase !== 'plan') return;
   G.drag = null;
   // 보드에 빈 자리가 있는데 벤치에 유닛이 남아 있으면 자동 배치
@@ -605,7 +612,7 @@ function startCombat() {
   log(`⚔️ 라운드 ${G.round} 전투 시작 vs ${en.name}`);
   refresh();
 }
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const dist = (a, b) => Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); // hypot 은 브라우저마다 오차가 달라 직접 계산
 function nearest(f, list) {
   let best = null, bd = 1e9;
   for (const o of list) { if (!o.alive) continue; const d = dist(f, o); if (d < bd) { bd = d; best = o; } }
@@ -629,11 +636,11 @@ function heal(f, amt, quiet) {
 }
 function attack(f, t) {
   let dmg = f.ad;
-  if (f.crit && Math.random() < f.crit) { dmg *= f.critMult; addFx({ k: 'text', x: f.x, y: f.y - 0.9, text: '치명타!', col: '#ff6b6b', dur: 0.6 }); }
+  if (f.crit && crand() < f.crit) { dmg *= f.critMult; addFx({ k: 'text', x: f.x, y: f.y - 0.9, text: '치명타!', col: '#ff6b6b', dur: 0.6 }); }
   const dealt = hit(f, t, dmg, 'phys');
   if (f.trueDmg) hit(f, t, f.trueDmg, 'true');
   if (f.lifesteal) heal(f, dealt * f.lifesteal, true);
-  if (f.iceStun && Math.random() < f.iceStun && t.alive) t.stun = Math.max(t.stun, 1);
+  if (f.iceStun && crand() < f.iceStun && t.alive) t.stun = Math.max(t.stun, 1);
   f.mana = Math.min(f.maxMana, f.mana + 12);
   addFx({ k: 'proj', x: f.x, y: f.y, x2: t.x, y2: t.y, dur: f.range > 1 ? 0.18 : 0.1, col: f.range > 1 ? '#ffe28a' : '#fff' });
 }
@@ -691,9 +698,9 @@ function stepFight(dt) { // 전투 한 스텝. 끝나면 {win, a0, a1} (a0=내 �
     const a = F[i]; if (!a.alive) continue;
     for (let j = i + 1; j < F.length; j++) {
       const b = F[j]; if (!b.alive) continue;
-      let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      let dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy);
       if (d < 0.78) {
-        if (d < 0.001) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d = Math.hypot(dx, dy); }
+        if (d < 0.001) { dx = crand() - 0.5; dy = crand() - 0.5; d = Math.sqrt(dx * dx + dy * dy); }
         const p = (0.78 - d) / 2;
         a.x -= (dx / d) * p; a.y -= (dy / d) * p; b.x += (dx / d) * p; b.y += (dy / d) * p;
       }
@@ -709,7 +716,13 @@ function stepFight(dt) { // 전투 한 스텝. 끝나면 {win, a0, a1} (a0=내 �
   }
   return null;
 }
-function stepCombat(dt) { stepSims(dt); const r = stepFight(dt); if (r) endCombat(r.win, r.a1, r.a0); }
+function stepCombat(dt) {
+  stepSims(dt);
+  G.crng = G.mp ? G.myRng || null : null;
+  const r = stepFight(dt);
+  G.crng = null;
+  if (r) { if (G.flip) endCombat(!r.win, r.a0, r.a1); else endCombat(r.win, r.a1, r.a0); } // flip: 내가 team1 (정규 방향에서 번호가 큰 쪽)
+}
 // 화면에 보이지 않는 전투 (AI끼리의 대결)
 function simulate(listA, listB) {
   const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx };
@@ -906,7 +919,7 @@ const NET = {
   send(name, obj) { if (this.enabled) try { fetch(`${this.base}-${name}`, { method: 'POST', body: JSON.stringify(obj) }).catch(() => {}); } catch (_) {} },
   snapshot(board) { const u = []; board.forEach((x, i) => { if (x && i >= COLS * 4) u.push([i, x.c, x.star]); }); return u; },
   publishLive(extra) {
-    if (!this.enabled || !this.nick || this.kicked) return;
+    if (!this.enabled || !this.nick || this.kicked || G.observer) return;
     const m = Object.assign({ k: 'live', id: this.id, nick: this.nick, round: G.round, hp: G.hp, alive: true, place: 0, lv: G.level, units: this.snapshot(G.board) }, extra || {});
     this.send('live', m);
   },
@@ -928,7 +941,7 @@ const NET = {
 NET.hostPub = {"kty": "EC", "crv": "P-256", "x": "vB7ydwcduDtO8jt9XsYIyeLHYllRZtD0Cx7PK0YTrv8", "y": "byqF6hUx8jLREH59cSXy0yQuTY15MSNbCvU062bPFyU"};
 Object.assign(NET, {
   pres: new Map(), ctl: [], seenSig: new Set(), pubKey: null, hostKey: null, isHost: false, hostId: '', hostSeen: 0, hostT: 0,
-  state: { reset: 0, start: 0, bans: [] }, kicked: false, getState: null, onCtl: null, beatTimer: 0, tStart: Date.now(),
+  state: { reset: 0, start: 0, bans: [], roster: [] }, lastStart: 0, onStart: null, onGame: null, gameBuf: [], pendingGame: [], kicked: false, getState: null, onCtl: null, beatTimer: 0, tStart: Date.now(),
   b64(buf) { let s = ''; new Uint8Array(buf).forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); },
   unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; },
   canon(m) { return new TextEncoder().encode(JSON.stringify([m.type, m.t, m.id || '', m.n || ''])); },
@@ -958,24 +971,27 @@ Object.assign(NET, {
     } catch (_) { return false; }
   },
   async recvCtl(m, own) {
-    if (!m || m.k !== 'ctl' || !['start', 'reset', 'kick', 'hb'].includes(m.type) || typeof m.sig !== 'string' || m.sig.length > 200) return;
+    if (!m || m.k !== 'ctl' || !['start', 'reset', 'kick', 'hb', 'go', 'rd'].includes(m.type) || typeof m.sig !== 'string' || m.sig.length > 200) return;
     const t = this.int(m.t, 1, 4e12); if (t == null || this.seenSig.has(m.sig)) return;
     const id = m.id == null ? '' : String(m.id), n = m.n == null ? '' : String(m.n);
-    if (id.length > 24 || n.length > 24) return;
+    if (id.length > 24 || n.length > 220) return;
     const v = { type: m.type, t, id, n, sig: m.sig };
     if (!own && !(await this.verify(v))) return;
     this.seenSig.add(m.sig);
     if (v.type === 'hb') {
       if (Math.abs(Date.now() - t) < 60000) { this.hostSeen = Date.now(); this.hostId = id; this.hostT = t; }
-    } else this.ctl.push(v);
+    } else if (v.type === 'go' || v.type === 'rd') { if (typeof this.onGame === 'function') this.onGame(v); return; }
+    else this.ctl.push(v);
     this.recompute(); this.changed();
   },
   recompute() {
     let reset = 0, start = 0; const kicks = [];
     for (const c of this.ctl) if (c.type === 'reset' && c.t > reset) reset = c.t;
     for (const c of this.ctl) { if (c.type === 'start' && c.t > reset && c.t > start) start = c.t; if (c.type === 'kick' && c.t > reset) kicks.push({ id: c.id, n: c.n.toLowerCase() }); }
-    this.state = { reset, start, bans: kicks };
+    let sm = null; for (const c of this.ctl) if (c.type === 'start' && c.t === start) sm = c;
+    this.state = { reset, start, bans: kicks, roster: sm ? sm.n.split(',').filter(Boolean).slice(0, 8) : [] };
     if (!this.kicked && !this.isHost && kicks.some((b) => b.id === this.id || (this.nick && b.n === this.nick.toLowerCase()))) { this.kicked = true; if (typeof this.onKicked === 'function') this.onKicked(); }
+    if (start > 0 && start !== this.lastStart) { this.lastStart = start; if (typeof this.onStart === 'function') this.onStart(String(start), this.state.roster); }
     if (typeof this.onCtl === 'function') this.onCtl();
   },
   running() { return this.state.start > 0; },
@@ -984,7 +1000,7 @@ Object.assign(NET, {
     if (!m || m.k !== 'p') return;
     const id = typeof m.id === 'string' && /^[a-z0-9]{4,24}$/.test(m.id) ? m.id : null; if (!id || id === this.id) return;
     if (m.leave) { this.pres.delete(id); this.changed(); return; }
-    const nick = this.clean(m.nick), st = ['lobby', 'play', 'over'].includes(m.st) ? m.st : null; if (!nick || !st) return;
+    const nick = this.clean(m.nick), st = ['lobby', 'play', 'over', 'watch'].includes(m.st) ? m.st : null; if (!nick || !st) return;
     this.pres.set(id, { id, nick, st, round: this.int(m.round, 1, 99) || 1, hp: Math.max(0, Math.min(100, Math.round(+m.hp) || 0)), lv: this.int(m.lv, 1, 9) || 1, at: Date.now() });
     this.changed();
   },
@@ -993,6 +1009,10 @@ Object.assign(NET, {
     for (const p of this.pres.values()) if (now - p.at < 25000) r.push(Object.assign({ host: p.id === this.hostId && this.hostOnline() }, p));
     if (this.nick) { const s = this.getState ? this.getState() : { st: 'lobby', round: 1, hp: 100, lv: 3 }; r.push(Object.assign({ id: this.id, nick: this.nick, me: true, host: this.isHost }, s)); }
     return r.sort((a, b) => (b.host - a.host) || (b.me - a.me) || a.nick.localeCompare(b.nick));
+  },
+  refetchGame() { // 놓친 스냅샷이 있으면 서버 캐시에서 다시 받아 온다 (최대 2초에 한 번)
+    if (!this.enabled || typeof fetch !== 'function' || Date.now() - (this.refAt || 0) < 2000) return; this.refAt = Date.now();
+    fetch(`${this.base}-game/json?poll=1&since=all`).then((r) => r.text()).then((t) => { for (const ln of t.split('\n')) { if (!ln) continue; try { const o = JSON.parse(ln); if (o.event === 'message') { const m = JSON.parse(o.message); if (G.mp) mpOnSnapMsg(m); } } catch (_) {} } }).catch(() => {});
   },
   beat() {
     if (!this.enabled || !this.nick || this.kicked) return;
@@ -1009,7 +1029,7 @@ Object.assign(NET, {
 NET.start = function () { // 연결 수를 줄이기 위해 토픽을 묶어 2개 연결만 쓴다 (공개 서버의 IP당 연결 제한 대비)
   if (!this.enabled || this.started) return; this.started = true;
   const prefix = this.base.split('/').pop() + '-';
-  for (const [names, since] of [[['ctl', 'hall'], 'all'], [['live', 'lobby'], '30m']]) {
+  for (const [names, since] of [[['ctl', 'hall', 'game'], 'all'], [['live', 'lobby'], '30m']]) {
     try {
       const es = new EventSource(`${this.base}-${names.join(',' + prefix)}/sse?since=${since}`);
       es.onopen = () => { this.ok = true; this.changed(); };
@@ -1019,6 +1039,7 @@ NET.start = function () { // 연결 수를 줄이기 위해 토픽을 묶어 2�
           const o = JSON.parse(e.data); if (o.event !== 'message') return;
           const name = String(o.topic || '').slice(prefix.length), m = JSON.parse(o.message);
           if (name === 'ctl') this.recvCtl(m);
+          else if (name === 'game') { if (G.mp) mpOnSnapMsg(m); else if (this.gameBuf.length < 1500) this.gameBuf.push(m); }
           else if (name === 'lobby') { if (Date.now() - (o.time || 0) * 1000 < 25000) this.recvPres(m); }
           else this.recv(name, m, (o.time || 0) * 1000);
         } catch (_) {}
@@ -1031,7 +1052,7 @@ NET.start = function () { // 연결 수를 줄이기 위해 토픽을 묶어 2�
 const SAVE_KEYS = ['round', 'hp', 'gold', 'level', 'xp', 'streak', 'lastWin', 'board', 'bench', 'shop', 'locked', 'timer', 'ai', 'pool', 'matches', 'opp', 'prevOpp', 'place', 'logs', 'enemy', 'aliveBefore', 'speed'];
 const saveStore = (st) => st || (typeof localStorage !== 'undefined' ? localStorage : null);
 function saveGame(st) {
-  st = saveStore(st); if (!st || !NET.playing || G.phase !== 'plan' || G.over || NET.kicked || !NET.nick) return;
+  st = saveStore(st); if (!st || !NET.playing || G.mp || G.phase !== 'plan' || G.over || NET.kicked || !NET.nick) return;
   try { const o = {}; for (const k of SAVE_KEYS) o[k] = G[k]; st.setItem('ta_save', JSON.stringify({ v: 1, id: NET.id, nick: NET.nick, uid, G: o })); } catch (_) {}
 }
 function clearSave(st) { NET.playing = false; st = saveStore(st); try { if (st) st.removeItem('ta_save'); } catch (_) {} }
@@ -1087,28 +1108,32 @@ function applyAI(p, win, enemyAlive) {
   else { p.streak = p.streak < 0 ? p.streak - 1 : -1; p.lastWin = false; p.hp -= dmgFor(enemyAlive); }
 }
 // 다른 플레이어들의 대결: 내 전투와 같은 시간에 동시에 진행된다 (관전·실시간 체력 표시용)
-function buildSims() {
-  const sims = [];
-  const mk = (a, b, la, lb, m) => {
-    const sv = { f: G.fighters, fx: G.fx, t: G.ctime };
-    G.fighters = [...teamFighters(la, 0), ...teamFighters(lb, 1)]; initFight();
-    sims.push({ a, b, m, fighters: G.fighters, fx: [], ctime: 0, done: false, res: null });
-    G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t;
-  };
-  if (G.round <= 3) {
-    const specs = genEnemy(G.round).specs;
-    for (const p of aliveAIs()) mk(p.id, null, boardList(p.board, false), creepList(specs), null);
+function simSpecs() { // 다른 플레이어들의 대결 목록 [{a,b,la,lb,m,seed}]
+  const out = [], mp = G.mp, r = G.round;
+  const add = (a, b, la, lb, m, key) => out.push({ a, b, la, lb, m, seed: mp ? hashSeed(mp.gid, r, key) : 0 });
+  if (r <= 3) {
+    const cr = mp ? mpCreeps(r) : null, specs = mp ? null : genEnemy(r).specs;
+    for (const p of aliveAIs()) add(p.id, null, boardList(p.board, false), mp ? cr.list : creepList(specs), null, `${p.gi}|pve`);
   } else {
     for (const m of G.matches) {
       const A = G.ai[m.a - 1];
-      if (m.b != null) mk(m.a, m.b, boardList(A.board, false), boardList(G.ai[m.b - 1].board, true), m);
+      if (m.b != null) add(m.a, m.b, boardList(A.board, false), boardList(G.ai[m.b - 1].board, true), m, `${m.ga}|${m.gb}`);
       else {
-        const src = m.ghostOf === 0 ? G.board : G.ai[m.ghostOf - 1].board;
-        mk(m.a, null, boardList(A.board, false), boardList(src, true), m);
+        const src = m.ghostOf === 0 ? (mp ? mp.myBoard : G.board) : G.ai[m.ghostOf - 1].board;
+        add(m.a, null, boardList(A.board, false), boardList(src, true), m, `${m.ga}|g|${m.gs}`);
       }
     }
   }
-  return sims;
+  return out;
+}
+function buildSims() {
+  return simSpecs().map((sp) => {
+    const sv = { f: G.fighters, fx: G.fx, t: G.ctime, c: G.crng }, rng = sp.seed ? mulberry(sp.seed) : null;
+    G.crng = rng; G.fighters = [...teamFighters(sp.la, 0), ...teamFighters(sp.lb, 1)]; initFight();
+    const sim = { a: sp.a, b: sp.b, m: sp.m, fighters: G.fighters, fx: [], ctime: 0, done: false, res: null, rng };
+    G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t; G.crng = sv.c;
+    return sim;
+  });
 }
 const simViewed = (s) => G.view > 0 && (s.a === G.view || s.b === G.view);
 
@@ -1117,16 +1142,25 @@ const vBoard = () => (viewP() ? viewP().board : G.board);
 const vBench = () => (viewP() ? viewP().bench : G.bench);
 function vSim() { return G.view > 0 && G.view !== G.opp ? (G.sims || []).find(simViewed) || null : null; }
 // 지금 화면에 그릴 전투 (관전 중이면 그 플레이어의 대결)
-const vFighters = () => { const s = vSim(); return s ? s.fighters : G.view > 0 && G.view !== G.opp ? [] : G.fighters; };
-const vFx = () => { const s = vSim(); return s ? s.fx : G.view > 0 && G.view !== G.opp ? [] : G.fx; };
+// 멀티플레이에서 내가 번호가 큰 쪽이면 전투는 반대편 기준으로 계산되므로, 내 화면에서는 상하좌우를 뒤집어 보여 준다 (항상 내 유닛이 아래쪽)
+const flipCache = new WeakMap();
+const flipP = (o) => {
+  if (!o) return o; let p = flipCache.get(o);
+  if (!p) { p = new Proxy(o, { get(t, k) { const v = t[k]; if (typeof v === 'number') { if (k === 'x' || k === 'x2') return COLS - v; if (k === 'y' || k === 'y2') return ROWS - v; if (k === 'team') return 1 - v; } else if (k === 'tgt') return flipP(v); return v; } }); flipCache.set(o, p); }
+  return p;
+};
+const vFighters = () => { const s = vSim(); return s ? s.fighters : G.view > 0 && G.view !== G.opp ? [] : G.flip ? G.fighters.map(flipP) : G.fighters; };
+const vFx = () => { const s = vSim(); return s ? s.fx : G.view > 0 && G.view !== G.opp ? [] : G.flip ? G.fx.map(flipP) : G.fx; };
 const viewUnits = () => { if (!G.view) return allUnits(); const r = []; vBoard().forEach((u, i) => u && r.push({ u, kind: 'board', i })); vBench().forEach((u, i) => u && r.push({ u, kind: 'bench', i })); return r; };
+const onlyWatch = () => G.observer || G.spec; // 내 필드가 없는 사람(대기 중/탈락)은 다른 플레이어만 볼 수 있다
 function setView(id) {
   if (id > 0 && !(G.ai[id - 1] && G.ai[id - 1].alive)) id = 0;
+  if (id === 0 && onlyWatch()) { const a = aliveAIs(); id = a.length ? a[0].id : 0; }
   if (G.drag) G.drag = null;
   G.view = id; G.hover = null; G.rec = null; refresh();
 }
 function cycleView() {
-  const ids = [0, ...aliveAIs().map((p) => p.id)];
+  const ids = [...(onlyWatch() ? [] : [0]), ...aliveAIs().map((p) => p.id)];
   setView(ids[(ids.indexOf(G.view) + 1) % ids.length]);
 }
 function finishSim(s, r) {
@@ -1141,11 +1175,11 @@ function finishSim(s, r) {
   }
 }
 function stepSim(s, dt) {
-  const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx };
-  G.fighters = s.fighters; G.fx = s.fx; G.ctime = s.ctime; G.noFx = !simViewed(s);
+  const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx, c: G.crng };
+  G.fighters = s.fighters; G.fx = s.fx; G.ctime = s.ctime; G.noFx = !simViewed(s); G.crng = s.rng || null;
   const r = stepFight(dt);
   s.fx = G.fx; s.ctime = G.ctime;
-  G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t; G.noFx = sv.n;
+  G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t; G.noFx = sv.n; G.crng = sv.c;
   if (r) finishSim(s, r);
 }
 function stepSims(dt) {
@@ -1156,7 +1190,8 @@ function stepSims(dt) {
   if ((changed || G.liveT > 0.25) && !G.quiet && typeof renderRank === 'function') { G.liveT = 0; renderRank(); }
 }
 function finishSims() {
-  for (const s of G.sims || []) { let n = 0; while (!s.done && n++ < 1300) stepSim(s, 0.05); if (!s.done) finishSim(s, { win: false, a0: 0, a1: 1 }); }
+  const dt = G.mp ? 0.02 : 0.05; // 멀티플레이는 모든 화면이 똑같은 0.02초 단위로만 계산해야 결과가 같다
+  for (const s of G.sims || []) { let n = 0; while (!s.done && n++ < 3300) stepSim(s, dt); if (!s.done) finishSim(s, { win: false, a0: 0, a1: 1 }); }
 }
 // 한 번에 라운드 전체를 처리 (화면 없이 돌리는 도구/테스트용). 실제 게임은 buildSims/stepSims/finishSims 로 실시간 진행한다
 function resolveRound(humanWin, myAlive) {
@@ -1181,10 +1216,11 @@ function logRoundResults() { // 사람의 전투 이후, 이번 라운드 다른
 function processEliminations(aliveBefore) { // 이번 라운드에 체력이 0 이하가 된 플레이어들을 체력이 낮은 순으로 순위 확정
   const dying = G.ai.filter((p) => p.alive && p.hp <= 0).map((p) => ({ p, hp: p.hp }));
   if (G.hp <= 0 && !G.place) dying.push({ p: null, hp: G.hp });
-  dying.sort((a, b) => a.hp - b.hp);
+  const gk = (d) => (G.mp ? (d.p ? d.p.gi : G.mp.me) : 0);
+  dying.sort((a, b) => a.hp - b.hp || gk(a) - gk(b));
   let rank = aliveBefore;
   for (const d of dying) {
-    if (d.p) { d.p.alive = false; d.p.hp = 0; d.p.rank = rank; returnToPool(d.p); log(`💀 ${d.p.icon}${d.p.name} 탈락 (${rank}위)`); }
+    if (d.p) { d.p.alive = false; d.p.hp = 0; d.p.rank = rank; if (!G.mp) returnToPool(d.p); log(`💀 ${d.p.icon}${d.p.name} 탈락 (${rank}위)`); }
     else { G.place = rank; log(`💀 내가 탈락했습니다 (${rank}위)`); }
     rank--;
   }
@@ -1194,6 +1230,247 @@ function gameOver(win) {
   clearSave();
   NET.submitHall(win ? 1 : Math.max(1, Math.min(8, G.place || 8)), G.round);
   if (typeof showOverlay === 'function') showOverlay(win);
+}
+
+// ===================== 멀티플레이: 접속자끼리 8인 개인전 (부족한 자리는 AI) =====================
+// 방장이 서명한 start(참가자 명단)/go(전투 시작)/rd(다음 라운드)와 각자의 배치 스냅샷(snap)만 주고받는다.
+// 모든 전투는 시드 난수로 같은 결과가 나오므로 각 화면이 8명 전원의 체력/탈락을 똑같이 계산한다.
+const MPC = { planSec: 30, goWait: 12, afterGo: 3.4 };
+const mpGi = (id) => G.mp.loc.indexOf(id); // 로컬 id -> 전역 번호
+function mpNick(uid) { if (uid === NET.id) return NET.nick || '나'; const p = NET.pres && NET.pres.get(uid); return (p && p.nick) || '플레이어'; }
+function mpCreeps(r) { // 그 라운드 몬스터 (전원 동일)
+  const M = G.mp; if (M.creeps && M.creeps.r === r) return M.creeps;
+  M.creeps = withSeed(hashSeed(M.gid, 'pve', r), () => { const e = genEnemy(r); return { r, name: e.name, specs: e.specs, list: creepList(e.specs) }; });
+  return M.creeps;
+}
+const mpAlive = (gi) => (gi === G.mp.me ? G.hp > 0 : G.ai[G.mp.loc[gi] - 1].alive);
+const mpEnt = (gi) => (gi === G.mp.me ? null : G.ai[G.mp.loc[gi] - 1]);
+const mpName = (gi) => { const e = mpEnt(gi); return e ? e.name : NET.nick || '나'; };
+const aliveTotal = () => (G.mp && G.mp.me >= 0 && G.hp > 0 ? 1 : 0) + aliveAIs().length;
+function mpBoardFrom(sn) { const b = Array(COLS * ROWS).fill(null); for (const [i, c, st] of sn.u) b[i] = { id: 0, c, star: st }; return b; }
+function mpBenchFrom(sn) { const b = Array(BENCH_N).fill(null); (sn.b || []).forEach((x, i) => { if (x && i < BENCH_N) b[i] = { id: 0, c: x[0], star: x[1] }; }); return b; }
+function mpSnapFor(gi, r) { // 그 라운드에 모두가 똑같이 쓰는 배치: 방장이 확정한 목록에 있으면 그 라운드 스냅, 아니면 마지막으로 인정된 스냅, 없으면 빈 배치
+  const M = G.mp;
+  for (let q = r; q >= 1; q--) { const h = M.have[q]; if (h && h[gi] && M.snaps[q] && M.snaps[q][gi]) return M.snaps[q][gi]; }
+  return { u: [], b: [], lv: 3 };
+}
+function mpPairs(r) { // 전역 번호 기준 시드 매칭 (모든 화면이 같은 결과)
+  const M = G.mp, alive = []; for (let gi = 0; gi < 8; gi++) if (mpAlive(gi)) alive.push(gi);
+  return withSeed(hashSeed(M.gid, 'pair', r), () => {
+    let best = null, bs = 1e9;
+    for (let t = 0; t < 8; t++) {
+      const ids = alive.slice(); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      const pairs = []; for (let i = 0; i + 1 < ids.length; i += 2) pairs.push(ids[i] < ids[i + 1] ? [ids[i], ids[i + 1]] : [ids[i + 1], ids[i]]);
+      const ghost = ids.length % 2 ? ids[ids.length - 1] : null;
+      const rep = pairs.filter(([a, b]) => M.prev[a] === b).length;
+      if (rep < bs) { bs = rep; best = { pairs, ghost, ids }; }
+      if (!rep) break;
+    }
+    best.src = best.ghost != null ? best.ids.filter((x) => x !== best.ghost)[Math.floor(Math.random() * (best.ids.length - 1))] : null;
+    return best;
+  });
+}
+function mpInit(gid, roster, myUid) {
+  roster = roster.slice(0, 8);
+  const n = roster.length, me = roster.indexOf(myUid);
+  resetGame(); initPool(); G.shop = []; rollShop();
+  const M = G.mp = { gid: String(gid), roster, n, me, round: 1, ph: 'plan', snaps: {}, have: {}, goQ: {}, rdQ: {}, goSeen: {}, prev: {}, clock: 0, planAt: 0, goSent: {}, rdSent: {}, rdDue: 0, loc: [], done: false, myBoard: null, aliveBefore: 8, shownEnd: false };
+  G.observer = me < 0; G.spec = me < 0; G.flip = false; G.view = 0;
+  if (G.observer) { G.hp = 0; G.place = 9; G.gold = 0; G.level = 3; G.shop = Array(5).fill(null); }
+  const base = makeAIs(); let nid = 1; const ents = [];
+  for (let gi = 0; gi < 8; gi++) {
+    M.loc[gi] = gi === me ? 0 : me >= 0 ? nid++ : gi + 1;
+    if (gi === me) continue;
+    const human = gi < n, pr = base[gi % 7], nm = human ? mpNick(roster[gi]) : AI_NAMES[(gi - n) % 7];
+    ents.push(Object.assign({}, pr, { id: M.loc[gi], gi, human, uid: human ? roster[gi] : '', name: nm, icon: human ? '🧑' : AI_ICONS[(gi - n) % 7], board: Array(COLS * ROWS).fill(null), bench: Array(BENCH_N).fill(null), shop: [], alive: true, rank: 0, hp: 100 }));
+  }
+  G.ai = ents; G.matches = []; G.opp = -1; G.sims = [];
+  NET.mpDrain && NET.mpDrain();
+  if (NET.isHost && me >= 0) { for (const p of G.ai) if (!p.human) aiTurn(p, false); mpPublishAI(); }
+  mpPlanSetup(); G.phase = 'plan'; G.timer = MPC.planSec; G.modal = false;
+  if (G.observer) { G.view = 1; }
+  refresh(); return M;
+}
+function mpPlanSetup() {
+  const M = G.mp, r = G.round; M.planAt = M.clock; M.ph = 'plan'; G.matches = []; G.opp = -1; G.flip = false;
+  G.enemy = { name: '', pid: null, list: [] };
+  if (r <= 3) { G.enemy.name = mpCreeps(r).name; return; }
+  const pr = mpPairs(r);
+  for (const [ga, gb] of pr.pairs) {
+    const la = M.loc[ga], lb = M.loc[gb];
+    if (la === 0 || lb === 0) { const og = la === 0 ? gb : ga, e = mpEnt(og); G.opp = e.id; G.enemy = { name: `${e.icon}${e.name}`, pid: e.id, list: [], gi: og }; }
+    else G.matches.push({ a: la, b: lb, ga, gb });
+  }
+  if (pr.ghost != null) {
+    const g = pr.ghost, src = pr.src;
+    if (M.loc[g] === 0) { G.opp = -2; G.enemy = { name: `👻 ${mpName(src)}의 분신`, pid: null, list: [], srcGi: src }; }
+    else G.matches.push({ a: M.loc[g], b: null, ghostOf: M.loc[src], ga: g, gs: src });
+  }
+}
+// ----- 스냅샷 주고받기 -----
+function mpMakeSnap(board, bench, lv, gi, nick) { return { u: NET.snapshot(board), b: bench.map((x) => (x ? [x.c, x.star] : 0)), lv, nick: nick || '' }; }
+function mpStoreSnap(r, gi, sn) { const M = G.mp; (M.snaps[r] = M.snaps[r] || {}); if (M.snaps[r][gi]) return false; M.snaps[r][gi] = sn; return true; }
+function mpSendSnap(gi, sn) { const M = G.mp; NET.send('game', { k: 'snap', g: M.gid, r: M.round, gi, id: NET.id, u: sn.u, b: sn.b, lv: sn.lv, nick: sn.nick }); mpStoreSnap(M.round, gi, sn); }
+function mpPublishAI() { const M = G.mp; for (const p of G.ai) if (!p.human && p.alive) mpSendSnap(p.gi, mpMakeSnap(p.board, p.bench, p.level, p.gi, p.name)); }
+function mpReady() { // 배치 확정: 내 배치를 알리고 다른 사람을 기다린다
+  const M = G.mp; if (!M || M.ph !== 'plan' || G.observer || G.hp <= 0) return;
+  G.drag = null; autoFill();
+  mpSendSnap(M.me, mpMakeSnap(G.board, G.bench, G.level, M.me, NET.nick));
+  M.ph = 'wait'; G.phase = 'wait'; G.banner = ''; refresh();
+}
+function mpOnSnapMsg(m) { // 남이 보낸 스냅샷 검증
+  const M = G.mp; if (!M || !m || m.k !== 'snap' || String(m.g) !== M.gid) return false;
+  const r = NET.int(m.r, 1, 99), gi = NET.int(m.gi, 0, 7); if (r == null || gi == null || typeof m.id !== 'string') return false;
+  if (gi < M.n ? M.roster[gi] !== m.id : m.id !== M.roster[0]) return false;
+  const u = [], seen = new Set();
+  for (const x of Array.isArray(m.u) ? m.u.slice(0, 14) : []) {
+    if (!Array.isArray(x)) continue;
+    const i = NET.int(x[0], COLS * 4, COLS * ROWS - 1), c = NET.int(x[1], 0, CREEP0 - 1), st = NET.int(x[2], 1, 3);
+    if (i == null || c == null || st == null || seen.has(i)) continue; seen.add(i); u.push([i, c, st]);
+  }
+  const b = []; for (let i = 0; i < BENCH_N; i++) { const x = Array.isArray(m.b) ? m.b[i] : 0; const c = x && NET.int(x[0], 0, CREEP0 - 1), st = x && NET.int(x[1], 1, 3); b.push(x && c != null && st != null ? [c, st] : 0); }
+  const sn = { u, b, lv: NET.int(m.lv, 1, 9) || 3, nick: NET.clean(m.nick) };
+  if (mpStoreSnap(r, gi, sn)) {
+    const e = mpEnt(gi); if (e && sn.nick && e.human) e.name = sn.nick;
+    if (e && r === M.round && (M.ph === 'plan' || M.ph === 'wait') && !(NET.isHost && !e.human)) { e.board = mpBoardFrom(sn); e.bench = mpBenchFrom(sn); e.level = sn.lv; } // 관전용으로 바로 반영
+    mpAdvance(); return true;
+  }
+  return false;
+}
+function mpOnGame(v) { // 서명 검증을 통과한 go / rd
+  const M = G.mp; if (!M) { NET.pendingGame = (NET.pendingGame || []).concat([v]).slice(-400); return; }
+  if (v.id !== M.gid) { if (!NET.pendingGame || NET.pendingGame.length < 400) NET.pendingGame = (NET.pendingGame || []).concat([v]); return; }
+  if (v.type === 'go') { const p = String(v.n).split('|'), r = NET.int(p[0], 1, 99); if (r != null) M.goQ[r] = p[1] || ''; }
+  else if (v.type === 'rd') { const r = NET.int(v.n, 2, 99); if (r != null) M.rdQ[r] = true; }
+  mpAdvance();
+}
+NET.mpDrain = function () { const q = this.pendingGame || []; this.pendingGame = []; const M = G.mp; for (const v of q) if (M && v.id === M.gid) mpOnGame(v); const g = this.gameBuf || []; this.gameBuf = []; for (const m of g) mpOnSnapMsg(m); };
+// ----- 진행: go / 전투 / 결과 / rd -----
+function mpHaveAll(r, list) { const M = G.mp; for (const x of String(list).split(',')) { if (x === '') continue; if (!(M.snaps[r] && M.snaps[r][+x])) return false; } return true; }
+function mpAdvance() {
+  const M = G.mp; if (!M || M.done) return;
+  for (let guard = 0; guard < 60; guard++) {
+    if (M.ph === 'plan' || M.ph === 'wait') {
+      const g = M.goQ[M.round];
+      if (g != null && !M.goSeen[M.round]) { if (!mpHaveAll(M.round, g)) { NET.refetchGame && NET.refetchGame(); return; } M.goSeen[M.round] = true; mpDoGo(M.round, g); continue; }
+      break;
+    } else if (M.ph === 'combat' || M.ph === 'result') {
+      if (M.rdQ[M.round + 1]) { mpFlush(); continue; } // 느리게 보던 사람은 건너뛰고 다음 라운드로
+      break;
+    } else if (M.ph === 'rdwait') {
+      if (M.rdQ[M.round + 1]) { mpNextRound(); continue; }
+      break;
+    } else break;
+  }
+}
+function mpDoGo(r, haveStr) {
+  const M = G.mp, fast = G.observer && (M.goQ[r + 1] != null || M.rdQ[r + 1]);
+  M.have[r] = {}; String(haveStr).split(',').forEach((x) => { if (x !== '') M.have[r][+x] = true; });
+  for (let gi = 0; gi < 8; gi++) {
+    if (gi === M.me || !mpAlive(gi)) continue;
+    const e = mpEnt(gi), sn = mpSnapFor(gi, r);
+    if (NET.isHost && !e.human) continue; // 방장이 직접 굴리는 AI 는 자기 상태 그대로
+    e.board = mpBoardFrom(sn); e.bench = mpBenchFrom(sn); e.level = sn.lv; if (sn.nick && e.human) e.name = sn.nick;
+  }
+  G.aliveBefore = aliveTotal(); G.fighters = []; G.fx = []; G.ctime = 0; G.banner = '';
+  M.myBoard = M.me >= 0 ? mpBoardFrom(mpSnapFor(M.me, r)) : null;
+  G.sims = buildSims();
+  M.fight = false;
+  if (!G.observer && G.hp > 0) mpStartMyFight(r);
+  G.phase = 'combat'; M.ph = 'combat';
+  if (NET.isHost && !M.rdSent[r + 1]) M.rdDue = M.clock + mpDuration(r) + MPC.afterGo;
+  if (fast) { finishSims(); mpAfterResult(); }
+  else refresh();
+}
+function mpStartMyFight(r) {
+  const M = G.mp, myB = M.myBoard; let la, lb, key; G.flip = false;
+  if (r <= 3) { la = boardList(myB, false); lb = mpCreeps(r).list; key = `${M.me}|pve`; }
+  else if (G.opp > 0) {
+    const e = G.ai[G.opp - 1], og = e.gi;
+    if (M.me < og) { la = boardList(myB, false); lb = boardList(e.board, true); } else { la = boardList(e.board, false); lb = boardList(myB, true); G.flip = true; }
+    key = `${Math.min(M.me, og)}|${Math.max(M.me, og)}`; G.enemy.name = `${e.icon}${e.name}`;
+  } else { const src = G.enemy.srcGi; la = boardList(myB, false); lb = boardList(mpEnt(src).board, true); key = `${M.me}|g|${src}`; }
+  G.enemy.list = lb; M.myLists = { la, lb, seed: hashSeed(M.gid, r, key) }; G.myRng = mulberry(M.myLists.seed); G.crng = G.myRng;
+  G.fighters = [...teamFighters(la, 0), ...teamFighters(lb, 1)]; initFight(); G.crng = null; M.fight = true;
+  log(`⚔️ 라운드 ${r} 전투 시작 vs ${G.enemy.name}`);
+}
+function mpDuration(r) { // 방장이 다음 라운드를 보낼 시점을 정하기 위해 모든 대결의 시뮬레이션 시간을 미리 계산한다
+  const M = G.mp; let t = 3;
+  const run = (la, lb, seed) => { const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx, c: G.crng }; G.noFx = true; G.fx = []; G.ctime = 0; G.crng = mulberry(seed); G.fighters = [...teamFighters(la, 0), ...teamFighters(lb, 1)]; initFight(); let res = null, n = 0; while (!res && n < 1200) { res = stepFight(0.05); n++; } const d = G.ctime; G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t; G.noFx = sv.n; G.crng = sv.c; return d; };
+  for (const sp of simSpecs()) t = Math.max(t, run(sp.la, sp.lb, sp.seed));
+  if (M.fight && M.myLists) t = Math.max(t, run(M.myLists.la, M.myLists.lb, M.myLists.seed));
+  return Math.min(t, 50);
+}
+function mpAfterResult() {
+  const M = G.mp; if (!M) return;
+  finishSims(); logRoundResults();
+  const wasAlive = !G.observer && !G.spec;
+  processEliminations(G.aliveBefore);
+  for (const m of G.matches) { M.prev[m.ga] = m.gb != null ? m.gb : M.prev[m.ga]; if (m.gb != null) M.prev[m.gb] = m.ga; }
+  if (G.opp > 0) { const og = G.ai[G.opp - 1].gi; M.prev[M.me] = og; M.prev[og] = M.me; }
+  if (G.view > 0 && !G.ai[G.view - 1].alive) mpPickView();
+  if (wasAlive && G.hp <= 0) { G.hp = 0; G.spec = true; G.opp = -1; mpMyDeath(); }
+  G.sims = []; G.fighters = []; G.fx = [];
+  if (aliveTotal() <= 1 || G.round >= MAX_ROUND) return mpFinish();
+  M.ph = 'rdwait'; G.phase = 'wait'; refresh();
+}
+function mpPickView() { const a = aliveAIs(); G.view = a.length ? a[0].id : 0; }
+function mpMyDeath() { // 탈락해도 게임은 계속 → 관전
+  const M = G.mp; clearSave(); NET.submitHall(Math.max(1, Math.min(8, G.place || 8)), G.round); G.over = false;
+  if (typeof showOverlay === 'function') showOverlay(false, true);
+  mpPickView();
+}
+function mpFinish() {
+  const M = G.mp; M.done = true; M.ph = 'done'; NET.doneGid = M.gid;
+  if (!G.observer && !G.spec) { G.place = 1 + aliveAIs().filter((p) => p.hp > G.hp).length; clearSave(); gameOver(G.place === 1); }
+  else { G.phase = 'over'; G.over = true; G.banner = ''; const w = G.ai.filter((p) => p.alive).sort((a, b) => b.hp - a.hp)[0]; G.endMsg = `🏁 게임 종료${w ? ` — 우승: ${w.name}` : ''}`; if (typeof toast === 'function') toast(G.endMsg); if (typeof refresh === 'function') refresh(); if (typeof showOverlay === 'function') showOverlay(null); }
+}
+function mpFlush() { // 아직 전투를 보고 있는데 다음 라운드가 시작됨 -> 빨리 감기
+  const M = G.mp;
+  if (M.ph === 'combat' && M.fight) { G.crng = G.myRng; let n = 0, r = null; while (!r && n++ < 3300) r = stepFight(0.02); G.crng = null; if (r) { if (G.flip) endCombat(!r.win, r.a0, r.a1); else endCombat(r.win, r.a1, r.a0); } }
+  G.phase = 'result'; mpAfterResult();
+}
+function mpNextRound() {
+  const M = G.mp; M.round++; G.round = M.round; M.ph = 'plan'; G.banner = '';
+  if (!G.observer && G.hp > 0) {
+    const r = incomeStep(); log(`💰 +${r.inc} (기본5 / 이자${r.interest} / 연속${r.sb}${G.lastWin ? ' / 승리1' : ''})`);
+    if (!G.locked) rollShop();
+  }
+  if (NET.isHost && !G.observer) { for (const p of aliveAIs()) if (!p.human) aiTurn(p, true); mpPublishAI(); }
+  mpPlanSetup(); G.phase = 'plan'; G.timer = MPC.planSec; G.fighters = []; G.fx = []; G.sims = [];
+  if (G.view > 0 && !G.ai[G.view - 1].alive) mpPickView();
+  refresh(); mpAdvance();
+}
+// ----- 매 프레임 -----
+function mpHostTick() {
+  const M = G.mp; if (!NET.isHost || M.done || M.me < 0) return;
+  const r = M.round;
+  if ((M.ph === 'plan' || M.ph === 'wait') && !M.goSent[r]) {
+    const have = [], humans = [];
+    for (let gi = 0; gi < 8; gi++) { if (!mpAlive(gi)) continue; const ok = M.snaps[r] && M.snaps[r][gi]; if (ok) have.push(gi); if (gi < M.n && !ok) humans.push(gi); }
+    const aiOk = G.ai.every((p) => p.human || !p.alive || (M.snaps[r] && M.snaps[r][p.gi]));
+    if ((!humans.length && aiOk) || M.clock - M.planAt > MPC.planSec + MPC.goWait) { M.goSent[r] = true; NET.sign('go', { id: M.gid, n: `${r}|${have.join(',')}` }); }
+  }
+  if (M.ph === 'rdwait' && !M.rdSent[r + 1] && M.clock >= M.rdDue) { M.rdSent[r + 1] = true; NET.sign('rd', { id: M.gid, n: String(r + 1) }); }
+}
+function mpTick(dt, paused) {
+  const M = G.mp; if (!M) return; M.clock += dt;
+  mpAdvance();
+  if (M.ph === 'plan') {
+    if (!G.observer && G.hp > 0) { if (!paused) G.timer -= dt; if (G.timer <= 0) mpReady(); }
+  } else if (M.ph === 'combat') {
+    M.acc = (M.acc || 0) + dt * G.speed;
+    while (M.acc >= 0.02 && M.ph === 'combat') {
+      M.acc -= 0.02;
+      if (M.fight && G.phase === 'combat') stepCombat(0.02); else stepSims(0.02);
+      if (G.phase === 'result') { M.ph = 'result'; break; }
+      if (!M.fight && G.sims.every((x) => x.done)) { G.phase = 'result'; G.resultT = 1.5; M.ph = 'result'; break; }
+    }
+  } else if (M.ph === 'result') {
+    ageFx(dt); M.acc = (M.acc || 0) + dt * G.speed; while (M.acc >= 0.02) { M.acc -= 0.02; stepSims(0.02); }
+    G.resultT -= dt; if (G.resultT <= 0) mpAfterResult();
+  }
+  mpHostTick();
 }
 // ============================== LOGIC END ==============================
 
@@ -1207,9 +1484,11 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1600);
 }
 function onLog() { const l = $('log'); l.innerHTML = '<h3>로그</h3>' + G.logs.slice().reverse().map((s) => `<div>${s}</div>`).join(''); }
-function showOverlay(win) {
+function showOverlay(win, mode) {
+  $('btnSpec').style.display = mode === true ? '' : 'none'; $('btnRestart').textContent = mode === true ? '로비로 나가기' : '다시 시작';
+  if (win === null) { $('ovTitle').textContent = G.endMsg || '🏁 게임 종료'; $('ovSub').textContent = '새 게임은 방장이 시작하면 로비에서 참가할 수 있어요'; $('overlay').classList.add('show'); return; }
   $('ovTitle').textContent = win ? '🏆 1위! 우승' : `💀 ${G.place}위 탈락`;
-  $('ovSub').textContent = win ? `8명 중 1위 — ${G.round}라운드까지 살아남았습니다!` : `8명 중 ${G.place}위 · 라운드 ${G.round}에서 ${G.hp <= 0 ? '탈락' : '종료'}`;
+  $('ovSub').textContent = mode === true ? '게임은 계속됩니다 — 남은 플레이어를 관전하세요' : win ? `8명 중 1위 — ${G.round}라운드까지 살아남았습니다!` : `8명 중 ${G.place}위 · 라운드 ${G.round}에서 ${G.hp <= 0 ? '탈락' : '종료'}`;
   $('overlay').classList.add('show');
 }
 const traitsOf = (c) => [c.origin, c.cls].filter(Boolean).map((t) => TRAITS[t].i + TRAITS[t].n).join(' · ');
@@ -1256,9 +1535,27 @@ function showInfo(ci, star) {
       <div>🛡️ 방어력 <b>${c.armor}</b></div><div>💧 마나 <b>${c.start}/${c.mana}</b></div></div>
     <div><b style="color:#7fd1ff">${ab.n}</b><div class="sub" style="font-size:12px">${ab.f(sp)}</div></div>`;
 }
+function mpTimerText() {
+  const M = G.mp; if (!M) return '';
+  if (G.observer || G.spec) return M.ph === 'combat' ? '⚔️ ' + Math.floor(G.ctime || 0) + 's' : '👁 관전';
+  if (M.ph === 'plan') return '⏱ ' + Math.max(0, Math.ceil(G.timer));
+  if (M.ph === 'combat') return '⚔️ ' + Math.floor(G.ctime) + 's';
+  return M.ph === 'wait' || M.ph === 'rdwait' ? '⏳ 대기' : '';
+}
+function bannerUpdate() {
+  const b = $('banner'); let txt = '', col = '#fff';
+  if (G.phase === 'result') { txt = G.banner; col = G.lastWin ? '#ffd24a' : '#ff6b6b'; }
+  else if (G.mp && G.phase === 'wait') {
+    const M = G.mp;
+    if (M.ph === 'wait') { let n = 0, t = 0; for (let gi = 0; gi < 8; gi++) { if (!mpAlive(gi)) continue; t++; if (M.snaps[M.round] && M.snaps[M.round][gi]) n++; } txt = `⏳ 다른 플레이어를 기다리는 중 (${n}/${t} 준비)`; }
+    else txt = '⏳ 다음 라운드 준비 중…';
+  } else if (G.phase === 'over' && G.endMsg) txt = G.endMsg;
+  b.style.fontSize = G.phase === 'result' ? '' : '20px'; b.style.display = txt ? 'block' : 'none'; if (txt) { b.textContent = txt; b.style.color = col; }
+}
+$('btnSpec').onclick = () => $('overlay').classList.remove('show');
 function renderRank() {
   const meDead = G.hp <= 0 && G.place > 0;
-  const all = [{ id: 0, name: NET.nick || '나', icon: '🧑', hp: Math.max(0, G.hp), level: G.level, alive: !meDead, rank: G.place },
+  const all = [...(G.observer ? [] : [{ id: 0, name: NET.nick || '나', icon: '🧑', hp: Math.max(0, G.hp), level: G.level, alive: !meDead, rank: G.place }]),
     ...G.ai.map((p) => ({ id: p.id, name: p.name, icon: p.icon, hp: Math.max(0, p.hp), level: p.level, alive: p.alive, rank: p.rank }))];
   const live = all.filter((p) => p.alive).sort((a, b) => b.hp - a.hp || a.id - b.id);
   const dead = all.filter((p) => !p.alive).sort((a, b) => a.rank - b.rank);
@@ -1273,7 +1570,9 @@ function renderRank() {
   $('rank').innerHTML = `<h3>순위 <span class="sub">생존 ${live.length}/8</span></h3>` + netLine() + live.map((p, i) => row(p, i, false)).join('') + dead.map((p, i) => row(p, i, true)).join('');
   $('rank').querySelectorAll('.rk:not(.dead)').forEach((n) => { n.onclick = () => setView(+n.dataset.id === G.view ? 0 : +n.dataset.id); });
   const vt = $('viewTag');
-  if (vt) { const vp = viewP(); vt.style.display = vp ? 'block' : 'none'; if (vp) vt.textContent = `👁 관전: ${vp.icon}${vp.name} (HP ${Math.max(0, vp.hp)}) — 클릭하면 내 필드로 (Tab/Esc)`; }
+  if (vt) { const vp = viewP(); vt.style.display = vp ? 'block' : 'none'; if (vp) vt.textContent = `👁 관전: ${vp.icon}${vp.name} (HP ${Math.max(0, vp.hp)})${onlyWatch() ? ' — Tab: 다음 플레이어' : ' — 클릭하면 내 필드로 (Tab/Esc)'}`; }
+  const ot = $('obsTag');
+  if (ot) { const t = G.observer ? '⏳ 대기 중 — 게임이 진행 중입니다. 지금은 관전만 가능하고, 다음 게임부터 참가할 수 있어요' : G.spec && G.mp && !G.mp.done ? '💀 탈락 — 게임이 끝날 때까지 관전 중' : ''; ot.style.display = t ? 'block' : 'none'; ot.textContent = t; }
 }
 const enemyCount = (e) => (e.list ? e.list.length : e.specs.length);
 function refresh() {
@@ -1292,7 +1591,7 @@ function refresh() {
   $('xpBar').style.width = G.level >= 9 ? '100%' : (G.xp / XPNEED[G.level]) * 100 + '%';
   $('streakTxt').textContent = G.streak > 0 ? `🔥 ${G.streak}연승` : G.streak < 0 ? `🥶 ${-G.streak}연패` : '-';
   $('boardTxt').textContent = `배치 ${boardCount()}/${G.level}`;
-  const plan = G.phase === 'plan';
+  const plan = G.phase === 'plan' && !G.observer && !G.spec;
   $('btnReroll').disabled = !shopOpen() || G.gold < 2; $('btnXp').disabled = !plan || G.gold < 4 || G.level >= 9;
   $('btnGo').disabled = !plan; $('btnAuto').disabled = !plan; $('btnOpt').disabled = !plan;
   $('btnLock').textContent = G.locked ? '🔒 상점 잠금됨' : '🔓 상점 잠금';
@@ -1401,8 +1700,9 @@ $('mbody').addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('button'); if (!b) return;
   const k = G.combo || (G.combo = { c: null, star: 2, run: false, spent: 0 });
   if (b.dataset.kick != null) { NET.sign('kick', { id: b.dataset.kick, n: b.dataset.nk }); return; }
+  if (b.dataset.host === 'start') { hostStart(); return; }
   if (b.dataset.host) { NET.sign(b.dataset.host); return; }
-  if (b.dataset.p != null) { applyPatch(b.dataset.p); log(`🩹 패치 ${b.dataset.p} 적용`); modalTab('patch'); return; }
+  if (b.dataset.p != null) { if (G.mp) return toast('멀티플레이 중에는 패치를 바꿀 수 없습니다'); applyPatch(b.dataset.p); log(`🩹 패치 ${b.dataset.p} 적용`); modalTab('patch'); return; }
   if (b.dataset.c != null) { k.c = +b.dataset.c; modalTab('combo'); }
   else if (b.dataset.s != null) { k.star = +b.dataset.s; modalTab('combo'); }
   else if (b.id === 'comboGo') comboStart();
@@ -1451,7 +1751,7 @@ function patchHtml() {
 // ---------- 온라인: 닉네임 입장 / 대기실 / 실시간 랭킹 / 방장 ----------
 const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function netStatus() { return !NET.enabled ? '⚪ 오프라인 (웹 주소로 접속하면 온라인 기능이 켜집니다)' : NET.ok ? '🟢 연결됨' : '🟡 연결 중...'; }
-const stTxt = (e) => (e.st === 'lobby' ? '⏳ 대기실' : e.st === 'over' ? '🏁 종료' : `⚔️ 플레이 중 R${e.round}`);
+const stTxt = (e) => (e.st === 'lobby' ? '⏳ 대기실' : e.st === 'watch' ? '👁 대기 중(관전)' : e.st === 'over' ? '🏁 종료' : `⚔️ 플레이 중 R${e.round}`);
 function netLine() { return `<div class="netline" onclick="openModal('net')">${NET.isHost ? '👑 방장 · ' : ''}🌐 접속자 ${NET.users().length}명 · 실시간 랭킹</div>`; }
 function userRows(withKick) {
   return NET.users().map((e, i) => `<tr style="${e.me ? 'background:#26304a' : ''}"><td>${i + 1}</td><td>${e.host ? '👑 ' : e.me ? '🧑 ' : '🌐 '}${esc(e.nick)}${e.me ? ' (나)' : ''}</td><td>${stTxt(e)}</td><td>${e.st === 'play' ? '❤️ ' + e.hp : ''}</td><td>${e.st === 'play' ? 'Lv.' + e.lv : ''}</td>` +
@@ -1459,7 +1759,7 @@ function userRows(withKick) {
 }
 function hostBar() {
   if (!NET.isHost) return '';
-  const r = NET.running();
+  const r = NET.running() && NET.doneGid !== String(NET.state.start);
   return `<div style="margin:8px 0;padding:8px;border:1px solid #a878d0;border-radius:6px;background:#241a33">👑 <b>방장 메뉴</b> — 접속자 ${NET.users().length}명 · 상태: ${r ? '<b style="color:#5fe08a">게임 진행 중</b> (새로 들어오는 사람은 바로 시작)' : '<b style="color:#ffd24a">대기 중</b>'}<br>
     <button class="cbx go" data-host="start" ${r ? 'disabled' : ''} style="margin-top:6px">▶ 게임 시작</button> <button class="cbx" data-host="reset">🔄 새 로비로 (대기 상태로 초기화 · 강퇴 해제)</button></div>`;
 }
@@ -1474,6 +1774,11 @@ function netHtml() {
     <div class="sub" style="margin-top:8px">기록은 공개 중계 서버에 저장되며 장기간 활동이 없으면 오래된 기록이 사라질 수 있습니다.</div>`;
 }
 let netTimer = 0, lobbyOpen = false, lobbyAt = 0;
+function hostStart() { // 대기실에 있는 접속자(최대 8명)가 참가자, 방장이 항상 첫 번째. 모자란 자리는 AI
+  if (!NET.isHost) return;
+  const ids = [NET.id, ...NET.users().filter((e) => !e.me && e.st === 'lobby').map((e) => e.id)].slice(0, 8);
+  NET.sign('start', { n: ids.join(',') });
+}
 function renderLobby() {
   if (!lobbyOpen) return;
   const wait = Date.now() - lobbyAt < 2500 && NET.enabled;
@@ -1484,7 +1789,20 @@ function renderLobby() {
   else if (NET.hostOnline()) { $('lobbyMsg').textContent = `방장이 게임을 시작하기를 기다리는 중… (현재 ${n}명 접속)`; b.style.display = 'none'; }
   else { $('lobbyMsg').textContent = '방장이 아직 접속하지 않았습니다. 기다리거나 혼자 시작할 수 있어요.'; b.style.display = ''; b.textContent = '▶ 혼자 시작하기'; }
 }
-NET.onCtl = () => { if (lobbyOpen && NET.running()) beginGame(); };
+// 방장이 start 를 보내면: 대기실에 있던 사람은 참가자(명단에 있으면)/관전자, 이미 시작된 뒤에 들어온 사람은 관전자(대기 중)
+function joinRunning(asPlayer) {
+  const st = NET.state, gid = String(st.start);
+  if (!(st.start > 0) || NET.doneGid === gid || Date.now() - st.start > 2 * 3600e3) return false;
+  const fresh = Date.now() - st.start < 90000; // 막 시작된 게임이어야 참가자, 그 밖에는 (재접속/늦은 입장) 관전
+  closeModal();   lobbyOpen = false; $('lobbyOv').classList.add('hide'); $('nickOv').classList.add('hide'); $('overlay').classList.remove('show'); NET.gate = false;
+  clearSave(); NET.playing = true;
+  mpInit(gid, st.roster, asPlayer && fresh ? NET.id : '');
+  NET.publishLive(); NET.beat();
+  return true;
+}
+NET.onStart = () => { if (lobbyOpen || (G.mp && G.mp.done)) joinRunning(true); };
+NET.onGame = (v) => mpOnGame(v);
+NET.onCtl = () => { if (G.mp && !G.mp.done && !(NET.state.start > 0)) { restartFlow(); toast('방장이 새 로비를 열었습니다'); } };
 NET.onKicked = () => {
   clearSave(); G.over = true; G.phase = 'over'; G.modal = true; lobbyOpen = false;
   $('lobbyOv').classList.add('hide'); $('nickOv').classList.add('hide'); $('kickOv').classList.remove('hide');
@@ -1495,17 +1813,18 @@ NET.onChange = () => { clearTimeout(netTimer); netTimer = setTimeout(() => {
   renderLobby();
   const n = $('nickNet'); if (n && NET.gate) n.textContent = `${netStatus()} · 지금 ${NET.users().length}명 접속 중`;
 }, 250); };
-NET.getState = () => ({ st: lobbyOpen || NET.gate ? 'lobby' : G.over ? 'over' : 'play', round: G.round, hp: Math.max(0, G.hp), lv: G.level });
+NET.getState = () => ({ st: lobbyOpen || NET.gate ? 'lobby' : G.over ? 'over' : G.observer ? 'watch' : 'play', round: G.round, hp: Math.max(0, G.hp), lv: G.level });
 function beginGame() { // 대기실 -> 게임 시작
   lobbyOpen = false; $('lobbyOv').classList.add('hide'); $('nickOv').classList.add('hide'); NET.gate = false;
   resetGame(); NET.playing = true; G.modal = false; G.timer = 30; refresh(); NET.publishLive(); NET.beat();
 }
-function enterLobby() { // 닉네임 입력 직후/다시 시작: 방이 진행 중이거나 오프라인이면 바로 시작, 아니면 대기실
+function enterLobby() {
+  if (G.mp) { G.mp = null; resetGame(); refresh(); } // 닉네임 입력 직후/다시 시작: 방이 진행 중이거나 오프라인이면 바로 시작, 아니면 대기실
   if (NET.kicked) return NET.onKicked();
   NET.gate = false; NET.playing = false; $('nickOv').classList.add('hide');
   if (!NET.enabled || !NET.canCtl()) return beginGame();
   lobbyOpen = true; lobbyAt = Date.now(); G.modal = true; $('lobbyOv').classList.remove('hide'); NET.beat(); renderLobby();
-  setTimeout(() => { if (lobbyOpen && NET.running()) beginGame(); else renderLobby(); }, 2600);
+  setTimeout(() => { if (lobbyOpen && NET.running() && joinRunning(false)) return; renderLobby(); }, 2600);
 }
 function restartFlow() { clearSave(); $('overlay').classList.remove('show'); enterLobby(); }
 function initNick() {
@@ -1524,7 +1843,10 @@ function initNick() {
     NET.startBeat(); enterLobby();
   };
   $('nickGo').onclick = go; inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); e.stopPropagation(); });
-  $('lobbyGo').onclick = () => { if (NET.isHost) NET.sign('start'); else beginGame(); };
+  $('lobbyGo').onclick = () => {
+    if (!NET.isHost) return beginGame();
+    hostStart();
+  };
   $('lobbyList').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-kick]'); if (b) NET.sign('kick', { id: b.dataset.kick, n: b.dataset.nk }); });
   setTimeout(() => { try { inp.focus(); } catch (_) {} }, 50);
 }
@@ -1618,7 +1940,7 @@ function draw() {
   ctx.fillStyle = '#6b7599'; ctx.font = '11px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillText('벤치', BX, BY - 4);
   const vb = vBoard(), vbn = vBench();
-  if (plan || G.phase === 'over') {
+  if (plan || G.phase === 'over' || G.phase === 'wait') {
     const dragId = G.drag ? G.drag.u.id : -1;
     vb.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'board', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
     vbn.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'bench', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
@@ -1656,9 +1978,7 @@ function draw() {
       ctx.restore();
     }
   }
-  const b = $('banner');
-  if (G.phase === 'result') { b.style.display = 'block'; b.textContent = G.banner; b.style.color = G.lastWin ? '#ffd24a' : '#ff6b6b'; }
-  else b.style.display = 'none';
+  bannerUpdate();
 }
 function slotXY(s) {
   if (s.kind === 'board') return [OX + (s.i % COLS) * CELL, OY + Math.floor(s.i / COLS) * CELL];
@@ -1719,7 +2039,8 @@ $('btnRestart').onclick = restartFlow;
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (G.phase === 'plan') {
+  if (G.mp) { mpTick(dt, false); $('timerTxt').textContent = mpTimerText(); }
+  else if (G.phase === 'plan') {
     if (!G.modal) G.timer -= dt; // 팝업을 보는 동안은 타이머 정지
     if (G.timer <= 0) startCombat();
     $('timerTxt').textContent = '⏱ ' + Math.max(0, Math.ceil(G.timer));
