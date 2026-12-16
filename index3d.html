@@ -148,7 +148,7 @@ button.go:hover{background:#3a9962}
   </div>
 </div>
 <div id="modal"><div id="mbox">
-  <div id="mhead"><div id="mtabs"><button data-t="odds">📊 레벨별 등장 확률</button><button data-t="dex">📖 유닛 도감</button><button data-t="syn">🔗 시너지</button><button data-t="combo">🧬 유닛 조합</button></div>
+  <div id="mhead"><div id="mtabs"><button data-t="odds">📊 레벨별 등장 확률</button><button data-t="dex">📖 유닛 도감</button><button data-t="syn">🔗 시너지</button><button data-t="combo">🧬 유닛 조합</button><button data-t="patch">🩹 패치노트</button></div>
   <button id="mclose">✕ 닫기 <span class="k">Esc</span></button></div>
   <div id="mbody"></div></div></div>
 <div id="toast"></div>
@@ -224,6 +224,31 @@ CH.forEach((c, i) => BYCOST[c.cost].push(i));
 const CREEP0 = CH.length;
 [['슬라임', '🟢'], ['쥐', '🐀'], ['전갈', '🦂']].forEach(([n, e]) =>
   CH.push({ name: n, emoji: e, cost: 0, origin: null, cls: null, hp: 300, ad: 28, as: 0.7, range: 1, armor: 10, mana: 9999, start: 0, ab: 'nuke', sp: 0 }));
+
+// ---------- 패치 (유닛 등급=코스트별/유닛별 밸런스 조정, TFT 패치노트처럼 누적 적용) ----------
+// tiers: 코스트 전체 조정, units: 유닛 개별 조정. hp/ad/sp 는 % 증감, as/armor/mana 는 수치 증감
+const PATCHES = [
+  { v: '1.0', title: '출시 버전', tiers: {}, units: {} },
+  { v: '1.1', title: '초반 유닛 강화 · 5코스트 약화', tiers: { 1: { hp: 8, ad: 6 }, 2: { hp: 4 }, 5: { hp: -6, ad: -5 } },
+    units: { '화염검사': { ad: 5 }, '숲엘프': { as: 0.05 }, '마왕': { sp: -8 } } },
+  { v: '1.2', title: '3~4코스트 조정 · 지원 유닛 상향', tiers: { 3: { hp: -4 }, 4: { ad: 5, hp: 3 } },
+    units: { '나무정령': { hp: 8 }, '숲요정': { sp: 10 }, '유니콘': { mana: -5 }, '빙룡': { ad: 6 }, '박쥐': { as: -0.05 } } }
+];
+const CH_BASE = CH.map((c) => Object.assign({}, c));
+let PATCH_V = PATCHES[PATCHES.length - 1].v; // 기본은 최신 패치
+function applyPatch(v) {
+  const last = PATCHES.findIndex((p) => p.v === v); if (last < 0) return;
+  PATCH_V = v;
+  for (let i = 0; i < CREEP0; i++) Object.assign(CH[i], CH_BASE[i]);
+  const mul = (c, k, pct) => { c[k] = Math.max(1, Math.round(c[k] * (1 + pct / 100))); };
+  const add = (c, k, d) => { c[k] = k === 'as' ? Math.round((c[k] + d) * 100) / 100 : k === 'mana' ? Math.max(20, c[k] + d) : c[k] + d; };
+  const one = (c, ch) => { for (const k in ch) (k === 'as' || k === 'mana' || k === 'armor' ? add : mul)(c, k, ch[k]); };
+  for (let pi = 0; pi <= last; pi++) {
+    const p = PATCHES[pi];
+    for (let i = 0; i < CREEP0; i++) { const t = p.tiers[CH[i].cost]; if (t) one(CH[i], t); if (p.units[CH[i].name]) one(CH[i], p.units[CH[i].name]); }
+  }
+}
+applyPatch(PATCH_V);
 
 const rnd = (n) => Math.floor(Math.random() * n);
 let uid = 0;
@@ -1060,7 +1085,7 @@ function refresh() {
   $('btnLock').textContent = G.locked ? '🔒 상점 잠금됨' : '🔓 상점 잠금';
   $('btnSpeed').textContent = '속도 x' + G.speed;
   $('oddsLine').innerHTML = oddsLineHtml();
-  if (G.modal && G.mtab !== 'syn' && G.mtab !== 'combo') modalTab(G.mtab); // 열려 있는 동안 레벨이 오르면 현재 레벨 표시 갱신
+  if (G.modal && G.mtab !== 'syn' && G.mtab !== 'combo' && G.mtab !== 'patch') modalTab(G.mtab); // 열려 있는 동안 레벨이 오르면 현재 레벨 표시 갱신
   comboUi(); renderTraits(); renderShop(); onLog();
 }
 
@@ -1094,7 +1119,7 @@ function dexHtml() {
       <td style="color:${p ? '#e8eaf0' : '#555'}">${p ? p.toFixed(1) + '%' : '-'}</td>
       <td style="color:${G.pool[i] <= POOL_SIZE[n] * 0.3 ? '#ff9f43' : '#e8eaf0'}">${G.pool[i]}/${POOL_SIZE[n]}</td></tr>`);
   }
-  return `<div class="sub" style="margin-bottom:8px">표의 능력치는 1성 기준입니다. 2성은 체력 x1.8 / 공격력 x1.5 / 주문력 x1.8, 3성은 체력 x3.24 / 공격력 x2.25 / 주문력 x3.24 입니다. (시너지 보너스 미포함)</div>
+  return `<div class="sub" style="margin-bottom:8px">현재 패치 ${PATCH_V} · 표의 능력치는 1성 기준입니다. 2성은 체력 x1.8 / 공격력 x1.5 / 주문력 x1.8, 3성은 체력 x3.24 / 공격력 x2.25 / 주문력 x3.24 입니다. (시너지 보너스 미포함)</div>
     <table><tr><th>코스트</th><th></th><th>이름</th><th>시너지</th><th>체력</th><th>공격력</th><th>공속</th><th>사거리</th><th>방어력</th><th>마나</th><th>스킬</th><th>Lv.${lv} 한 칸당 확률</th><th>풀 남은 장수</th></tr>${rows.join('')}</table>`;
 }
 function synHtml() {
@@ -1161,15 +1186,40 @@ function comboHtml() {
 $('mbody').addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('button'); if (!b) return;
   const k = G.combo || (G.combo = { c: null, star: 2, run: false, spent: 0 });
+  if (b.dataset.p != null) { applyPatch(b.dataset.p); log(`🩹 패치 ${b.dataset.p} 적용`); modalTab('patch'); return; }
   if (b.dataset.c != null) { k.c = +b.dataset.c; modalTab('combo'); }
   else if (b.dataset.s != null) { k.star = +b.dataset.s; modalTab('combo'); }
   else if (b.id === 'comboGo') comboStart();
 });
 $('btnCombo').onclick = () => { if (G.combo && G.combo.run) comboStop('자동 조합을 중지했습니다'); else openModal('combo'); };
+const PK = { hp: '체력', ad: '공격력', sp: '주문력', as: '공격속도', mana: '마나', armor: '방어력' };
+function patchChg(ch) {
+  return Object.keys(ch).map((k) => {
+    const v = ch[k], pct = !(k === 'as' || k === 'mana' || k === 'armor');
+    const good = k === 'mana' ? v < 0 : v > 0; // 마나 통은 줄어드는 쪽이 버프
+    return `<span style="color:${good ? '#5fe08a' : '#ff7b7b'}">${PK[k]} ${good ? '▲' : '▼'} ${v > 0 ? '+' : ''}${v}${pct ? '%' : ''}</span>`;
+  }).join(' · ');
+}
+function patchHtml() {
+  const sel = PATCHES.find((p) => p.v === PATCH_V);
+  const tabs = PATCHES.map((p) => `<button class="cbx${p.v === PATCH_V ? ' on' : ''}" data-p="${p.v}">패치 ${p.v}</button>`).join(' ');
+  let body = '';
+  if (!Object.keys(sel.tiers).length && !Object.keys(sel.units).length) body = '<div class="sub">기본 능력치입니다. 변경 사항이 없습니다.</div>';
+  for (let n = 1; n <= 5; n++) {
+    const t = sel.tiers[n], us = BYCOST[n].filter((i) => sel.units[CH[i].name]);
+    if (!t && !us.length) continue;
+    body += `<div style="margin:10px 0 4px"><b style="color:${COST_COL[n]}">${n}코스트 유닛</b></div>`;
+    if (t) body += `<div style="margin-left:10px">등급 전체: ${patchChg(t)}</div>`;
+    for (const i of us) body += `<div style="margin-left:10px">${CH[i].emoji} <b>${CH[i].name}</b>: ${patchChg(sel.units[CH[i].name])}</div>`;
+  }
+  return `<div class="sub" style="margin-bottom:6px">패치를 고르면 그 버전까지의 변경이 누적 적용됩니다. 진행 중인 게임에도 즉시 반영됩니다 (다음 전투부터). 모든 AI에게도 똑같이 적용됩니다.</div>
+    <div style="margin-bottom:8px">${tabs}</div>
+    <div><b>패치 ${sel.v} — ${sel.title}</b> <span class="sub">(현재 적용 중)</span></div>${body}`;
+}
 function modalTab(t) {
   G.mtab = t;
   document.querySelectorAll('#mtabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-  $('mbody').innerHTML = t === 'dex' ? dexHtml() : t === 'syn' ? synHtml() : t === 'combo' ? comboHtml() : oddsHtml();
+  $('mbody').innerHTML = t === 'dex' ? dexHtml() : t === 'syn' ? synHtml() : t === 'combo' ? comboHtml() : t === 'patch' ? patchHtml() : oddsHtml();
   $('mbody').scrollTop = 0;
 }
 function openModal(t) { G.modal = true; $('modal').classList.add('show'); modalTab(t || G.mtab || 'odds'); }
