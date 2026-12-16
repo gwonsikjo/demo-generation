@@ -327,7 +327,7 @@ $('viewTag').onclick = () => setView(0);
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
 const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
 $('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
-$('btnRestart').onclick = () => { $('overlay').classList.remove('show'); resetGame(); refresh(); };
+$('btnRestart').onclick = restartFlow;
 
 // ---------- 메인 루프 ----------
 let last = performance.now(), clock = 0;

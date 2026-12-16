@@ -34,6 +34,10 @@ body{background:#0b0e14;color:#e8eaf0;font-family:'Malgun Gothic','Apple SD Goth
 #nickOv.hide{display:none}
 #nickBox{background:#141a2b;border:1px solid #3b4a7a;border-radius:14px;padding:28px 36px;text-align:center;display:flex;flex-direction:column;gap:12px;min-width:360px}
 #nickBox h1{font-size:32px}#nickIn{font-size:18px;padding:10px 14px;border-radius:8px;border:1px solid #4a5a8a;background:#0c1018;color:#e8eaf0;text-align:center}
+#lobbyOv,#kickOv{position:fixed;inset:0;background:#05070dee;display:flex;align-items:center;justify-content:center;z-index:151}#lobbyOv.hide,#kickOv.hide{display:none}
+#lobbyBox{background:#141a2b;border:1px solid #3b4a7a;border-radius:14px;padding:24px 32px;text-align:center;display:flex;flex-direction:column;gap:12px;min-width:480px;max-height:90vh}#lobbyList{overflow:auto;max-height:46vh;text-align:left}
+#lobbyBox table{width:100%}
+#lobbyBox h1{font-size:30px}#lobbyGo{font-size:18px;padding:10px 20px;background:#2a8a55;border-color:#5fe08a}
 #nickGo{font-size:18px;padding:10px 20px;background:#2a8a55;border-color:#5fe08a}#nickBox a{color:#7fd1ff}#nickNet{min-height:34px;font-size:11px}
 .rk.me{background:#26304a;outline:1px solid #4a64b0}
 .rk.opp{background:#3a2229;outline:1px solid #a04a58}
@@ -153,6 +157,8 @@ button.go:hover{background:#3a9962}
 <div id="nickOv"><div id="nickBox"><h1>⚔️ 택틱스 아레나</h1><div class="sub">8인 대전 오토배틀러 — 회원가입 없이 닉네임만 입력하면 바로 시작!</div>
   <input id="nickIn" maxlength="12" placeholder="닉네임 (최대 12자)" autocomplete="off"><button id="nickGo">▶ 게임 시작</button>
   <div id="nickNet" class="sub"></div><div class="sub" style="margin-top:6px"><a href="index.html">2D 버전</a> · <a href="index3d.html">3D 버전</a></div></div></div>
+<div id="lobbyOv" class="hide"><div id="lobbyBox"><h1>🏟️ 대기실</h1><div id="lobbyMsg" class="sub"></div><div id="lobbyList"></div><button id="lobbyGo" style="display:none"></button><div class="sub">접속자 목록은 실시간으로 갱신됩니다.</div></div></div>
+<div id="kickOv" class="hide"><div id="nickBox"><h1>🚫 강퇴되었습니다</h1><div class="sub">방장에 의해 게임에서 퇴장되었습니다.<br>방장이 새 로비를 열면 다시 참여할 수 있습니다.</div></div></div>
 <div id="toast"></div>
 <div id="overlay"><h1 id="ovTitle"></h1><div id="ovSub" style="font-size:18px"></div><button id="btnRestart">다시 시작</button></div>
 
@@ -851,7 +857,10 @@ function aiTrim() { // 벤치를 너무 많이 쌓지 않는다
 // ----- 온라인 (익명): 가입/서버 없이 공개 발행·구독 토픽(ntfy.sh)으로 실시간 랭킹과 상대 배치를 공유한다 -----
 const NET = {
   base: 'https://ntfy.sh/tactics-arena-9c4e7b21f0a3',
-  id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+  id: (() => { // 새로고침해도 같은 사람으로 인식되도록 이 브라우저에 저장
+    try { const v = localStorage.getItem('ta_id'); if (v && /^[a-z0-9]{4,24}$/.test(v)) return v; const n = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem('ta_id', n); return n; }
+    catch (_) { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+  })(),
   enabled: typeof fetch === 'function' && typeof EventSource === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.protocol),
   live: new Map(), hall: [], ok: false, started: false, nick: '', onChange: null,
   clean(s) { return String(s == null ? '' : s).replace(/[\u0000-\u001f<>&"'`\\]/g, '').trim().slice(0, 12); },
@@ -897,12 +906,12 @@ const NET = {
   send(name, obj) { if (this.enabled) try { fetch(`${this.base}-${name}`, { method: 'POST', body: JSON.stringify(obj) }).catch(() => {}); } catch (_) {} },
   snapshot(board) { const u = []; board.forEach((x, i) => { if (x && i >= COLS * 4) u.push([i, x.c, x.star]); }); return u; },
   publishLive(extra) {
-    if (!this.enabled || !this.nick) return;
+    if (!this.enabled || !this.nick || this.kicked) return;
     const m = Object.assign({ k: 'live', id: this.id, nick: this.nick, round: G.round, hp: G.hp, alive: true, place: 0, lv: G.level, units: this.snapshot(G.board) }, extra || {});
     this.send('live', m);
   },
   submitHall(place, round) {
-    if (!this.enabled || !this.nick) return;
+    if (!this.enabled || !this.nick || this.kicked) return;
     this.addHall({ n: this.nick, p: place, r: round, t: Date.now() });
     this.send('hall', { k: 'hall', list: this.hall });
     this.publishLive({ alive: false, place, units: [] }); this.changed();
@@ -914,6 +923,127 @@ const NET = {
   },
   toBoard(units) { const b = Array(COLS * ROWS).fill(null); for (const [i, c, st] of units) b[i] = { id: 0, c, star: st }; return b; }
 };
+
+// ----- 방장(호스트) 기능: 접속자 목록 / 강퇴 / 게임 시작. 방장 명령은 개인키로 서명하고, 모든 클라이언트가 내장된 공개키로 검증한다 -----
+NET.hostPub = {"kty": "EC", "crv": "P-256", "x": "vB7ydwcduDtO8jt9XsYIyeLHYllRZtD0Cx7PK0YTrv8", "y": "byqF6hUx8jLREH59cSXy0yQuTY15MSNbCvU062bPFyU"};
+Object.assign(NET, {
+  pres: new Map(), ctl: [], seenSig: new Set(), pubKey: null, hostKey: null, isHost: false, hostId: '', hostSeen: 0, hostT: 0,
+  state: { reset: 0, start: 0, bans: [] }, kicked: false, getState: null, onCtl: null, beatTimer: 0, tStart: Date.now(),
+  b64(buf) { let s = ''; new Uint8Array(buf).forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); },
+  unb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; },
+  canon(m) { return new TextEncoder().encode(JSON.stringify([m.type, m.t, m.id || '', m.n || ''])); },
+  canCtl() { return typeof crypto !== 'undefined' && !!crypto.subtle && typeof btoa === 'function'; },
+  async verify(m) {
+    try {
+      if (!this.pubKey) this.pubKey = await crypto.subtle.importKey('jwk', this.hostPub, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+      return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, this.pubKey, this.unb64(m.sig), this.canon(m));
+    } catch (_) { return false; }
+  },
+  async sign(type, extra) { // 방장만 가능
+    if (!this.isHost) return;
+    const m = Object.assign({ k: 'ctl', type, t: Date.now() }, extra || {});
+    m.sig = this.b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, this.hostKey, this.canon(m)));
+    this.send('ctl', m); await this.recvCtl(m, true);
+  },
+  async initHost(jwkText) { // 방장 개인키 등록: 주소의 #host=... 또는 저장된 키. 공개키와 맞는지 검증한 뒤에만 방장이 된다
+    if (!this.canCtl()) return false;
+    try {
+      const jwk = JSON.parse(jwkText);
+      const priv = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+      const probe = { type: 'probe', t: 1, id: '', n: '' };
+      const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, priv, this.canon(probe));
+      probe.sig = this.b64(sig);
+      if (!(await this.verify(probe))) return false;
+      this.hostKey = priv; this.isHost = true; this.changed(); return true;
+    } catch (_) { return false; }
+  },
+  async recvCtl(m, own) {
+    if (!m || m.k !== 'ctl' || !['start', 'reset', 'kick', 'hb'].includes(m.type) || typeof m.sig !== 'string' || m.sig.length > 200) return;
+    const t = this.int(m.t, 1, 4e12); if (t == null || this.seenSig.has(m.sig)) return;
+    const id = m.id == null ? '' : String(m.id), n = m.n == null ? '' : String(m.n);
+    if (id.length > 24 || n.length > 24) return;
+    const v = { type: m.type, t, id, n, sig: m.sig };
+    if (!own && !(await this.verify(v))) return;
+    this.seenSig.add(m.sig);
+    if (v.type === 'hb') {
+      if (Math.abs(Date.now() - t) < 60000) { this.hostSeen = Date.now(); this.hostId = id; this.hostT = t; }
+    } else this.ctl.push(v);
+    this.recompute(); this.changed();
+  },
+  recompute() {
+    let reset = 0, start = 0; const kicks = [];
+    for (const c of this.ctl) if (c.type === 'reset' && c.t > reset) reset = c.t;
+    for (const c of this.ctl) { if (c.type === 'start' && c.t > reset && c.t > start) start = c.t; if (c.type === 'kick' && c.t > reset) kicks.push({ id: c.id, n: c.n.toLowerCase() }); }
+    this.state = { reset, start, bans: kicks };
+    if (!this.kicked && !this.isHost && kicks.some((b) => b.id === this.id || (this.nick && b.n === this.nick.toLowerCase()))) { this.kicked = true; if (typeof this.onKicked === 'function') this.onKicked(); }
+    if (typeof this.onCtl === 'function') this.onCtl();
+  },
+  running() { return this.state.start > 0; },
+  hostOnline() { return this.isHost || (Date.now() - this.hostSeen < 40000 && !!this.hostId); },
+  recvPres(m) {
+    if (!m || m.k !== 'p') return;
+    const id = typeof m.id === 'string' && /^[a-z0-9]{4,24}$/.test(m.id) ? m.id : null; if (!id || id === this.id) return;
+    if (m.leave) { this.pres.delete(id); this.changed(); return; }
+    const nick = this.clean(m.nick), st = ['lobby', 'play', 'over'].includes(m.st) ? m.st : null; if (!nick || !st) return;
+    this.pres.set(id, { id, nick, st, round: this.int(m.round, 1, 99) || 1, hp: Math.max(0, Math.min(100, Math.round(+m.hp) || 0)), lv: this.int(m.lv, 1, 9) || 1, at: Date.now() });
+    this.changed();
+  },
+  users() { // 지금 접속 중인 사람들 (나 포함), 방장 먼저
+    const now = Date.now(), r = [];
+    for (const p of this.pres.values()) if (now - p.at < 25000) r.push(Object.assign({ host: p.id === this.hostId && this.hostOnline() }, p));
+    if (this.nick) { const s = this.getState ? this.getState() : { st: 'lobby', round: 1, hp: 100, lv: 3 }; r.push(Object.assign({ id: this.id, nick: this.nick, me: true, host: this.isHost }, s)); }
+    return r.sort((a, b) => (b.host - a.host) || (b.me - a.me) || a.nick.localeCompare(b.nick));
+  },
+  beat() {
+    if (!this.enabled || !this.nick || this.kicked) return;
+    const s = this.getState ? this.getState() : { st: 'lobby', round: 1, hp: 100, lv: 3 };
+    this.send('lobby', Object.assign({ k: 'p', id: this.id, nick: this.nick }, s));
+    if (this.isHost) this.sign('hb', { id: this.id });
+  },
+  startBeat() {
+    if (this.beatTimer || !this.enabled) return;
+    this.beat(); this.beatTimer = setInterval(() => { this.beat(); this.changed(); }, 8000);
+    if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.sendBeacon) window.addEventListener('pagehide', () => { try { navigator.sendBeacon(`${this.base}-lobby`, JSON.stringify({ k: 'p', id: this.id, leave: 1 })); } catch (_) {} });
+  }
+});
+NET.start = function () { // 연결 수를 줄이기 위해 토픽을 묶어 2개 연결만 쓴다 (공개 서버의 IP당 연결 제한 대비)
+  if (!this.enabled || this.started) return; this.started = true;
+  const prefix = this.base.split('/').pop() + '-';
+  for (const [names, since] of [[['ctl', 'hall'], 'all'], [['live', 'lobby'], '30m']]) {
+    try {
+      const es = new EventSource(`${this.base}-${names.join(',' + prefix)}/sse?since=${since}`);
+      es.onopen = () => { this.ok = true; this.changed(); };
+      es.onerror = () => { this.ok = false; this.changed(); };
+      es.onmessage = (e) => {
+        try {
+          const o = JSON.parse(e.data); if (o.event !== 'message') return;
+          const name = String(o.topic || '').slice(prefix.length), m = JSON.parse(o.message);
+          if (name === 'ctl') this.recvCtl(m);
+          else if (name === 'lobby') { if (Date.now() - (o.time || 0) * 1000 < 25000) this.recvPres(m); }
+          else this.recv(name, m, (o.time || 0) * 1000);
+        } catch (_) {}
+      };
+    } catch (_) { this.enabled = false; }
+  }
+};
+
+// ----- 새로고침해도 현재 게임이 끝날 때까지 이어서 하기 (이 브라우저에 준비 단계 시점 저장) -----
+const SAVE_KEYS = ['round', 'hp', 'gold', 'level', 'xp', 'streak', 'lastWin', 'board', 'bench', 'shop', 'locked', 'timer', 'ai', 'pool', 'matches', 'opp', 'prevOpp', 'place', 'logs', 'enemy', 'aliveBefore', 'speed'];
+const saveStore = (st) => st || (typeof localStorage !== 'undefined' ? localStorage : null);
+function saveGame(st) {
+  st = saveStore(st); if (!st || !NET.playing || G.phase !== 'plan' || G.over || NET.kicked || !NET.nick) return;
+  try { const o = {}; for (const k of SAVE_KEYS) o[k] = G[k]; st.setItem('ta_save', JSON.stringify({ v: 1, id: NET.id, nick: NET.nick, uid, G: o })); } catch (_) {}
+}
+function clearSave(st) { NET.playing = false; st = saveStore(st); try { if (st) st.removeItem('ta_save'); } catch (_) {} }
+function loadSave(st) { // 성공하면 저장된 닉네임을 돌려준다
+  st = saveStore(st); if (!st) return null;
+  try {
+    const d = JSON.parse(st.getItem('ta_save') || 'null');
+    if (!d || d.v !== 1 || d.id !== NET.id || !d.G || !Array.isArray(d.G.board) || !Array.isArray(d.G.ai) || !(d.G.round >= 1)) return null;
+    Object.assign(G, d.G, { phase: 'plan', fighters: [], fx: [], sims: [], view: 0, over: false, banner: '' });
+    uid = Math.max(uid, d.uid | 0); return NET.clean(d.nick) || null;
+  } catch (_) { return null; }
+}
 
 // ----- 매칭 / 결과 처리 -----
 function pveEnemy(round) { const e = genEnemy(round); e.list = creepList(e.specs); return e; }
@@ -1061,6 +1191,7 @@ function processEliminations(aliveBefore) { // 이번 라운드에 체력이 0 �
 }
 function gameOver(win) {
   G.over = true; G.phase = 'over';
+  clearSave();
   NET.submitHall(win ? 1 : Math.max(1, Math.min(8, G.place || 8)), G.round);
   if (typeof showOverlay === 'function') showOverlay(win);
 }
@@ -1169,6 +1300,7 @@ function refresh() {
   $('oddsLine').innerHTML = oddsLineHtml();
   if (G.modal && G.mtab !== 'syn' && G.mtab !== 'combo' && G.mtab !== 'patch' && G.mtab !== 'net') modalTab(G.mtab); // 열려 있는 동안 레벨이 오르면 현재 레벨 표시 갱신
   comboUi(); renderTraits(); renderShop(); onLog();
+  saveGame();
 }
 
 // ---------- 확률표 / 도감 ----------
@@ -1268,6 +1400,8 @@ function comboHtml() {
 $('mbody').addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('button'); if (!b) return;
   const k = G.combo || (G.combo = { c: null, star: 2, run: false, spent: 0 });
+  if (b.dataset.kick != null) { NET.sign('kick', { id: b.dataset.kick, n: b.dataset.nk }); return; }
+  if (b.dataset.host) { NET.sign(b.dataset.host); return; }
   if (b.dataset.p != null) { applyPatch(b.dataset.p); log(`🩹 패치 ${b.dataset.p} 적용`); modalTab('patch'); return; }
   if (b.dataset.c != null) { k.c = +b.dataset.c; modalTab('combo'); }
   else if (b.dataset.s != null) { k.star = +b.dataset.s; modalTab('combo'); }
@@ -1314,36 +1448,84 @@ function patchHtml() {
     <div style="margin-bottom:8px">${tabs}</div>
     <div><b>패치 ${sel.v} — ${sel.title}</b> <span class="sub">${sel.date}</span> <span class="sub">(현재 적용 중)</span></div>${body}`;
 }
-// ---------- 온라인: 닉네임 입장 / 실시간 랭킹 ----------
+// ---------- 온라인: 닉네임 입장 / 대기실 / 실시간 랭킹 / 방장 ----------
 const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function netStatus() { return !NET.enabled ? '⚪ 오프라인 (웹 주소로 접속하면 온라인 기능이 켜집니다)' : NET.ok ? '🟢 연결됨' : '🟡 연결 중...'; }
-function netLine() { return `<div class="netline" onclick="openModal('net')">🌐 실시간 랭킹 · 접속 ${NET.online().filter((e) => e.alive).length + (NET.nick ? 1 : 0)}명</div>`; }
+const stTxt = (e) => (e.st === 'lobby' ? '⏳ 대기실' : e.st === 'over' ? '🏁 종료' : `⚔️ 플레이 중 R${e.round}`);
+function netLine() { return `<div class="netline" onclick="openModal('net')">${NET.isHost ? '👑 방장 · ' : ''}🌐 접속자 ${NET.users().length}명 · 실시간 랭킹</div>`; }
+function userRows(withKick) {
+  return NET.users().map((e, i) => `<tr style="${e.me ? 'background:#26304a' : ''}"><td>${i + 1}</td><td>${e.host ? '👑 ' : e.me ? '🧑 ' : '🌐 '}${esc(e.nick)}${e.me ? ' (나)' : ''}</td><td>${stTxt(e)}</td><td>${e.st === 'play' ? '❤️ ' + e.hp : ''}</td><td>${e.st === 'play' ? 'Lv.' + e.lv : ''}</td>` +
+    (withKick ? `<td>${NET.isHost && !e.me ? `<button class="cbx" data-kick="${e.id}" data-nk="${esc(e.nick)}">강퇴</button>` : ''}</td>` : '') + '</tr>').join('');
+}
+function hostBar() {
+  if (!NET.isHost) return '';
+  const r = NET.running();
+  return `<div style="margin:8px 0;padding:8px;border:1px solid #a878d0;border-radius:6px;background:#241a33">👑 <b>방장 메뉴</b> — 접속자 ${NET.users().length}명 · 상태: ${r ? '<b style="color:#5fe08a">게임 진행 중</b> (새로 들어오는 사람은 바로 시작)' : '<b style="color:#ffd24a">대기 중</b>'}<br>
+    <button class="cbx go" data-host="start" ${r ? 'disabled' : ''} style="margin-top:6px">▶ 게임 시작</button> <button class="cbx" data-host="reset">🔄 새 로비로 (대기 상태로 초기화 · 강퇴 해제)</button></div>`;
+}
 function netHtml() {
-  const on = NET.online(), me = { nick: NET.nick || '나', round: G.round, hp: Math.max(0, G.hp), lv: G.level, alive: !G.over, me: true };
-  const rows = [me, ...on].sort((a, b) => (b.alive - a.alive) || b.round - a.round || b.hp - a.hp);
-  const tr = rows.map((e, i) => `<tr style="${e.me ? 'background:#26304a' : ''}"><td>${i + 1}</td><td>${e.me ? '🧑 ' : '🌐 '}${esc(e.nick)}${e.me ? ' (나)' : ''}</td><td>R${e.round}</td><td>❤️ ${e.hp}</td><td>Lv.${e.lv}</td><td>${e.alive ? '플레이 중' : (e.place ? e.place + '위로 종료' : '종료')}</td></tr>`).join('');
   const medal = ['🥇', '🥈', '🥉'];
   const hall = NET.hall.length ? NET.hall.map((e, i) => `<tr><td>${medal[i] || i + 1}</td><td>${esc(e.n)}</td><td>${e.p}위</td><td>R${e.r}</td><td>${new Date(e.t).toLocaleString()}</td></tr>`).join('') : '<tr><td colspan="5" class="sub">아직 기록이 없습니다. 첫 기록의 주인공이 되어 보세요!</td></tr>';
-  return `<div class="sub" style="margin-bottom:8px">${netStatus()} · 회원가입 없이 닉네임만으로 참여합니다. 접속 중인 다른 플레이어의 실제 배치가 내 상대로 나오고, 사람이 부족하면 AI가 채웁니다.</div>
-    <h3>🔴 실시간 플레이 현황 (${rows.filter((r) => r.alive).length}명 플레이 중)</h3>
-    <table><tr><th>#</th><th>닉네임</th><th>라운드</th><th>체력</th><th>레벨</th><th>상태</th></tr>${tr}</table>
+  return `<div class="sub" style="margin-bottom:8px">${netStatus()} · 회원가입 없이 닉네임만으로 참여합니다. 접속 중인 다른 플레이어의 실제 배치가 내 상대로 나오고, 사람이 부족하면 AI가 채웁니다.</div>${hostBar()}
+    <h3>🔴 현재 접속자 (${NET.users().length}명, 실시간)</h3>
+    <table><tr><th>#</th><th>닉네임</th><th>상태</th><th>체력</th><th>레벨</th>${NET.isHost ? '<th></th>' : ''}</tr>${userRows(true)}</table>
     <h3 style="margin-top:14px">🏆 명예의 전당 (순위 → 생존 라운드 순)</h3>
     <table><tr><th>#</th><th>닉네임</th><th>최종 순위</th><th>생존 라운드</th><th>일시</th></tr>${hall}</table>
     <div class="sub" style="margin-top:8px">기록은 공개 중계 서버에 저장되며 장기간 활동이 없으면 오래된 기록이 사라질 수 있습니다.</div>`;
 }
-let netTimer = 0;
-NET.onChange = () => { clearTimeout(netTimer); netTimer = setTimeout(() => { if (typeof renderRank === 'function' && !G.quiet) renderRank(); if (G.modal && G.mtab === 'net') { const b = $('mbody'), y = b.scrollTop; b.innerHTML = netHtml(); b.scrollTop = y; } const n = $('nickNet'); if (n && NET.gate) n.textContent = `${netStatus()} · 지금 ${NET.online().filter((e) => e.alive).length}명 플레이 중`; }, 250); };
+let netTimer = 0, lobbyOpen = false, lobbyAt = 0;
+function renderLobby() {
+  if (!lobbyOpen) return;
+  const wait = Date.now() - lobbyAt < 2500 && NET.enabled;
+  $('lobbyList').innerHTML = `<table><tr><th>#</th><th>닉네임</th><th>상태</th><th></th><th></th>${NET.isHost ? '<th></th>' : ''}</tr>${userRows(true)}</table>`;
+  const b = $('lobbyGo'), n = NET.users().length;
+  if (wait) { $('lobbyMsg').textContent = '접속 정보를 확인하는 중…'; b.style.display = 'none'; }
+  else if (NET.isHost) { $('lobbyMsg').textContent = `👑 방장입니다. 접속자가 모두 모이면 시작하세요. (현재 ${n}명)`; b.style.display = ''; b.textContent = `▶ 게임 시작 (${n}명)`; }
+  else if (NET.hostOnline()) { $('lobbyMsg').textContent = `방장이 게임을 시작하기를 기다리는 중… (현재 ${n}명 접속)`; b.style.display = 'none'; }
+  else { $('lobbyMsg').textContent = '방장이 아직 접속하지 않았습니다. 기다리거나 혼자 시작할 수 있어요.'; b.style.display = ''; b.textContent = '▶ 혼자 시작하기'; }
+}
+NET.onCtl = () => { if (lobbyOpen && NET.running()) beginGame(); };
+NET.onKicked = () => {
+  clearSave(); G.over = true; G.phase = 'over'; G.modal = true; lobbyOpen = false;
+  $('lobbyOv').classList.add('hide'); $('nickOv').classList.add('hide'); $('kickOv').classList.remove('hide');
+};
+NET.onChange = () => { clearTimeout(netTimer); netTimer = setTimeout(() => {
+  if (typeof renderRank === 'function' && !G.quiet) renderRank();
+  if (G.modal && G.mtab === 'net') { const b = $('mbody'), y = b.scrollTop; b.innerHTML = netHtml(); b.scrollTop = y; }
+  renderLobby();
+  const n = $('nickNet'); if (n && NET.gate) n.textContent = `${netStatus()} · 지금 ${NET.users().length}명 접속 중`;
+}, 250); };
+NET.getState = () => ({ st: lobbyOpen || NET.gate ? 'lobby' : G.over ? 'over' : 'play', round: G.round, hp: Math.max(0, G.hp), lv: G.level });
+function beginGame() { // 대기실 -> 게임 시작
+  lobbyOpen = false; $('lobbyOv').classList.add('hide'); $('nickOv').classList.add('hide'); NET.gate = false;
+  resetGame(); NET.playing = true; G.modal = false; G.timer = 30; refresh(); NET.publishLive(); NET.beat();
+}
+function enterLobby() { // 닉네임 입력 직후/다시 시작: 방이 진행 중이거나 오프라인이면 바로 시작, 아니면 대기실
+  if (NET.kicked) return NET.onKicked();
+  NET.gate = false; NET.playing = false; $('nickOv').classList.add('hide');
+  if (!NET.enabled || !NET.canCtl()) return beginGame();
+  lobbyOpen = true; lobbyAt = Date.now(); G.modal = true; $('lobbyOv').classList.remove('hide'); NET.beat(); renderLobby();
+  setTimeout(() => { if (lobbyOpen && NET.running()) beginGame(); else renderLobby(); }, 2600);
+}
+function restartFlow() { clearSave(); $('overlay').classList.remove('show'); enterLobby(); }
 function initNick() {
   const ov = $('nickOv'), inp = $('nickIn'); if (!ov || !inp) return;
   let saved = ''; try { saved = localStorage.getItem('ta_nick') || ''; } catch (_) {}
   inp.value = saved; G.modal = true; NET.gate = true; // 입장 전에는 타이머/단축키 정지
   NET.start(); NET.onChange();
+  // 방장 키: 주소 #host=... (한 번 등록하면 이 브라우저에 저장) 또는 저장된 키
+  let hk = ''; try { const m = /[#&]host=([^&]+)/.exec(location.hash || ''); if (m) { hk = decodeURIComponent(m[1]); try { hk = atob(hk); } catch (_) {} localStorage.setItem('ta_hostkey', hk); try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {} } else hk = localStorage.getItem('ta_hostkey') || ''; } catch (_) {}
+  if (hk) NET.initHost(hk).then((okh) => { if (okh) { toast('👑 방장 모드'); NET.beat(); } else try { localStorage.removeItem('ta_hostkey'); } catch (_) {} });
+  const sv = loadSave(); // 새로고침 전에 하던 게임이 있으면 그대로 이어서
+  if (sv) { NET.nick = sv; NET.playing = true; ov.classList.add('hide'); NET.gate = false; G.modal = false; refresh(); toast('이전 게임을 이어서 합니다'); NET.startBeat(); NET.publishLive(); return; }
   const go = () => {
     const n = NET.clean(inp.value) || '플레이어' + (1000 + Math.floor(Math.random() * 9000));
     NET.nick = n; try { localStorage.setItem('ta_nick', n); } catch (_) {}
-    ov.classList.add('hide'); NET.gate = false; G.modal = false; G.timer = 30; refresh(); NET.publishLive();
+    NET.startBeat(); enterLobby();
   };
   $('nickGo').onclick = go; inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); e.stopPropagation(); });
+  $('lobbyGo').onclick = () => { if (NET.isHost) NET.sign('start'); else beginGame(); };
+  $('lobbyList').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-kick]'); if (b) NET.sign('kick', { id: b.dataset.kick, n: b.dataset.nk }); });
   setTimeout(() => { try { inp.focus(); } catch (_) {} }, 50);
 }
 function modalTab(t) {
@@ -1531,7 +1713,7 @@ $('viewTag').onclick = () => setView(0);
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
 const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
 $('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
-$('btnRestart').onclick = () => { $('overlay').classList.remove('show'); resetGame(); refresh(); };
+$('btnRestart').onclick = restartFlow;
 
 // ---------- 메인 루프 ----------
 let last = performance.now();
