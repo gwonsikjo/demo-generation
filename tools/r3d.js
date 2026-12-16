@@ -273,12 +273,10 @@ function updateTiles(t) {
 let lastView = 0;
 function render3d(dt, t) {
   if (lastView !== G.view) { lastView = G.view; clearMap(planM); clearMap(fightM); for (const [, o] of fxM) { scene.remove(o); if (o.material) o.material.dispose(); } fxM.clear(); }
-  if (G.phase === 'plan' || G.phase === 'over') { if (fightM.size) clearMap(fightM); syncPlan(t, false); }
+  if (G.phase === 'plan' || G.phase === 'over' || G.phase === 'wait') { if (fightM.size) clearMap(fightM); syncPlan(t, false); }
   else { syncPlan(t, true); syncFight(dt, t); }
   syncFx(); syncRec(t); updateTiles(t);
-  const b = $('banner');
-  if (G.phase === 'result') { b.style.display = 'block'; b.textContent = G.banner; b.style.color = G.lastWin ? '#ffd24a' : '#ff6b6b'; }
-  else b.style.display = 'none';
+  bannerUpdate();
   renderer.render(scene, camera);
 }
 
@@ -333,7 +331,8 @@ $('btnRestart').onclick = restartFlow;
 let last = performance.now(), clock = 0;
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now; clock += dt;
-  if (G.phase === 'plan') {
+  if (G.mp) { mpTick(dt, false); $('timerTxt').textContent = mpTimerText(); }
+  else if (G.phase === 'plan') {
     if (!G.modal) G.timer -= dt; // 팝업을 보는 동안은 타이머 정지
     if (G.timer <= 0) startCombat();
     $('timerTxt').textContent = '⏱ ' + Math.max(0, Math.ceil(G.timer));
