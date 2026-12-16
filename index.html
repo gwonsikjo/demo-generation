@@ -26,6 +26,7 @@ body{background:#0b0e14;color:#e8eaf0;font-family:'Malgun Gothic','Apple SD Goth
 .rk .hb{flex:1;height:5px;background:#2a3040;border-radius:3px;overflow:hidden}
 .rk .hb i{display:block;height:100%}
 .rk b{width:26px;text-align:right;font-size:11px}
+.rk{cursor:pointer}.rk.dead{cursor:default}.rk:hover{background:#222b44}.rk.vw{outline:1px solid #ffd24a}.rk .lv{color:#9fb0e0;font-size:9px}#viewTag{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);background:#7a5a10dd;color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;cursor:pointer;z-index:5;white-space:nowrap}
 .rk.me{background:#26304a;outline:1px solid #4a64b0}
 .rk.opp{background:#3a2229;outline:1px solid #a04a58}
 .rk.dead{opacity:.45}
@@ -108,7 +109,7 @@ button.go:hover{background:#3a9962}
     </div>
     <div id="center">
       <canvas id="cv" width="560" height="540"></canvas>
-      <div id="banner"></div>
+      <div id="banner"></div><div id="viewTag"></div>
     </div>
     <div id="right">
       <div id="info" class="panel"><h3>유닛 정보</h3><div class="sub">유닛 위에 마우스를 올려보세요.<br><br>
@@ -216,7 +217,7 @@ function resetGame() {
     board: Array(COLS * ROWS).fill(null), bench: Array(BENCH_N).fill(null),
     shop: [], locked: false, phase: 'plan', timer: 30, fighters: [], fx: [], enemy: null,
     speed: 1, drag: null, hover: null, ctime: 0, resultT: 0, banner: '', over: false, logs: [], mouse: { x: 0, y: 0 },
-    quiet: false, noFx: false, ai: [], matches: [], opp: -1, prevOpp: -1, place: 0
+    view: 0, sims: [], aliveBefore: 8, quiet: false, noFx: false, ai: [], matches: [], opp: -1, prevOpp: -1, place: 0
   });
   initPool();
   rollShop();
@@ -541,6 +542,8 @@ function startCombat() {
   const en = G.enemy; if (!en.list) en.list = creepList(en.specs); // 테스트용 이전 형식도 허용
   G.fighters = [...teamFighters(myList, 0), ...teamFighters(en.list, 1)];
   initFight();
+  G.aliveBefore = aliveAIs().length + 1;
+  G.sims = buildSims(); // 다른 플레이어들의 대결도 같은 시간에 동시에 진행한다
   G.phase = 'combat'; G.ctime = 0; G.fx = [];
   log(`⚔️ 라운드 ${G.round} 전투 시작 vs ${en.name}`);
   refresh();
@@ -649,7 +652,7 @@ function stepFight(dt) { // 전투 한 스텝. 끝나면 {win, a0, a1} (a0=내 �
   }
   return null;
 }
-function stepCombat(dt) { const r = stepFight(dt); if (r) endCombat(r.win, r.a1, r.a0); }
+function stepCombat(dt) { stepSims(dt); const r = stepFight(dt); if (r) endCombat(r.win, r.a1, r.a0); }
 // 화면에 보이지 않는 전투 (AI끼리의 대결)
 function simulate(listA, listB) {
   const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx };
@@ -675,13 +678,18 @@ function endCombat(win, enemyAlive, myAlive) {
     G.hp -= dmg; G.banner = `패배 -${dmg}HP`;
     log(`💔 라운드 ${G.round} 패배 vs ${G.enemy.name} (-${dmg} HP)`);
   }
-  resolveRound(win, myAlive || 0);
+  if (G.round > 3 && G.opp > 0) applyAI(G.ai[G.opp - 1], !win, myAlive || 0); // 내 상대 AI 의 결과
   refresh();
 }
 function afterResult() {
+  if (G.view > 0 && !G.ai[G.view - 1].alive) G.view = 0;
+  finishSims();            // 아직 끝나지 않은 다른 대결은 여기서 마무리
+  logRoundResults();
+  processEliminations(G.aliveBefore || aliveAIs().length + 1);
   if (G.hp <= 0) { G.hp = 0; return gameOver(false); }
   if (!aliveAIs().length) { G.place = 1; return gameOver(true); }
   if (G.round >= MAX_ROUND) { G.place = 1 + aliveAIs().filter((p) => p.hp > G.hp).length; return gameOver(G.place === 1); }
+  if (G.view > 0 && !G.ai[G.view - 1].alive) G.view = 0;
   nextRound();
 }
 // 라운드 시작 수입 (현재 G의 플레이어 필드 기준: 사람이거나 withPlayer 로 바꿔 끼운 AI)
@@ -699,7 +707,7 @@ function nextRound() {
   if (!G.locked) rollShop();
   aliveAIs().forEach((p) => aiTurn(p, true)); // AI도 같은 규칙으로 수입 -> 구매 -> 레벨업 -> 배치
   planMatches();
-  G.phase = 'plan'; G.timer = 30; G.fighters = []; G.fx = []; G.banner = '';
+  G.phase = 'plan'; G.timer = 30; G.fighters = []; G.fx = []; G.sims = []; G.banner = '';
   refresh();
 }
 
@@ -825,29 +833,77 @@ function applyAI(p, win, enemyAlive) {
   if (win) { p.streak = p.streak > 0 ? p.streak + 1 : 1; p.lastWin = true; }
   else { p.streak = p.streak < 0 ? p.streak - 1 : -1; p.lastWin = false; p.hp -= dmgFor(enemyAlive); }
 }
-function resolveRound(humanWin, myAlive) {
-  const aliveBefore = aliveAIs().length + 1;
-  if (G.round > 3 && G.opp > 0) applyAI(G.ai[G.opp - 1], !humanWin, myAlive); // 내 상대 AI 의 결과
+// 다른 플레이어들의 대결: 내 전투와 같은 시간에 동시에 진행된다 (관전·실시간 체력 표시용)
+function buildSims() {
+  const sims = [];
+  const mk = (a, b, la, lb, m) => {
+    const sv = { f: G.fighters, fx: G.fx, t: G.ctime };
+    G.fighters = [...teamFighters(la, 0), ...teamFighters(lb, 1)]; initFight();
+    sims.push({ a, b, m, fighters: G.fighters, fx: [], ctime: 0, done: false, res: null });
+    G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t;
+  };
   if (G.round <= 3) {
     const specs = genEnemy(G.round).specs;
-    for (const p of aliveAIs()) { const r = simulate(boardList(p.board, false), creepList(specs)); applyAI(p, r.win, r.a1); }
+    for (const p of aliveAIs()) mk(p.id, null, boardList(p.board, false), creepList(specs), null);
   } else {
     for (const m of G.matches) {
       const A = G.ai[m.a - 1];
-      if (m.b != null) {
-        const B = G.ai[m.b - 1], r = simulate(boardList(A.board, false), boardList(B.board, true));
-        applyAI(A, r.win, r.a1); applyAI(B, !r.win, r.a0);
-        m.res = { win: r.win, dmg: dmgFor(r.win ? r.a0 : r.a1) };
-      } else {
+      if (m.b != null) mk(m.a, m.b, boardList(A.board, false), boardList(G.ai[m.b - 1].board, true), m);
+      else {
         const src = m.ghostOf === 0 ? G.board : G.ai[m.ghostOf - 1].board;
-        const r = simulate(boardList(A.board, false), boardList(src, true));
-        applyAI(A, r.win, r.a1);
-        m.res = { win: r.win, dmg: r.win ? 0 : dmgFor(r.a1) };
+        mk(m.a, null, boardList(A.board, false), boardList(src, true), m);
       }
     }
   }
-  logRoundResults();
-  processEliminations(aliveBefore);
+  return sims;
+}
+const simViewed = (s) => G.view > 0 && (s.a === G.view || s.b === G.view);
+
+const viewP = () => (G.view > 0 ? G.ai[G.view - 1] : null);
+const vBoard = () => (viewP() ? viewP().board : G.board);
+const vBench = () => (viewP() ? viewP().bench : G.bench);
+function vSim() { return G.view > 0 && G.view !== G.opp ? (G.sims || []).find(simViewed) || null : null; }
+// 지금 화면에 그릴 전투 (관전 중이면 그 플레이어의 대결)
+const vFighters = () => { const s = vSim(); return s ? s.fighters : G.view > 0 && G.view !== G.opp ? [] : G.fighters; };
+const vFx = () => { const s = vSim(); return s ? s.fx : G.view > 0 && G.view !== G.opp ? [] : G.fx; };
+const viewUnits = () => { if (!G.view) return allUnits(); const r = []; vBoard().forEach((u, i) => u && r.push({ u, kind: 'board', i })); vBench().forEach((u, i) => u && r.push({ u, kind: 'bench', i })); return r; };
+function setView(id) {
+  if (id > 0 && !(G.ai[id - 1] && G.ai[id - 1].alive)) id = 0;
+  if (G.drag) G.drag = null;
+  G.view = id; G.hover = null; G.rec = null; refresh();
+}
+function cycleView() {
+  const ids = [0, ...aliveAIs().map((p) => p.id)];
+  setView(ids[(ids.indexOf(G.view) + 1) % ids.length]);
+}
+function finishSim(s, r) {
+  s.done = true; s.res = r;
+  const A = G.ai[s.a - 1];
+  if (s.b != null) {
+    applyAI(A, r.win, r.a1); applyAI(G.ai[s.b - 1], !r.win, r.a0);
+    if (s.m) s.m.res = { win: r.win, dmg: dmgFor(r.win ? r.a0 : r.a1) };
+  } else {
+    applyAI(A, r.win, r.a1);
+    if (s.m) s.m.res = { win: r.win, dmg: r.win ? 0 : dmgFor(r.a1) };
+  }
+}
+function stepSim(s, dt) {
+  const sv = { f: G.fighters, fx: G.fx, t: G.ctime, n: G.noFx };
+  G.fighters = s.fighters; G.fx = s.fx; G.ctime = s.ctime; G.noFx = !simViewed(s);
+  const r = stepFight(dt);
+  s.fx = G.fx; s.ctime = G.ctime;
+  G.fighters = sv.f; G.fx = sv.fx; G.ctime = sv.t; G.noFx = sv.n;
+  if (r) finishSim(s, r);
+}
+function stepSims(dt) {
+  if (!G.sims || !G.sims.length) return;
+  let changed = false;
+  for (let rem = dt; rem > 1e-9;) { const d = Math.min(0.02, rem); rem -= d; for (const s of G.sims) if (!s.done) { stepSim(s, d); if (s.done) changed = true; } }
+  G.liveT = (G.liveT || 0) + dt;
+  if ((changed || G.liveT > 0.25) && !G.quiet && typeof renderRank === 'function') { G.liveT = 0; renderRank(); }
+}
+function finishSims() {
+  for (const s of G.sims || []) { let n = 0; while (!s.done && n++ < 1300) stepSim(s, 0.05); if (!s.done) finishSim(s, { win: false, a0: 0, a1: 1 }); }
 }
 function logRoundResults() { // 사람의 전투 이후, 이번 라운드 다른 대결 결과를 한 줄로 요약
   if (G.round <= 3) return;
@@ -896,7 +952,7 @@ function showOverlay(win) {
 const traitsOf = (c) => [c.origin, c.cls].filter(Boolean).map((t) => TRAITS[t].i + TRAITS[t].n).join(' · ');
 
 function renderTraits() {
-  const units = G.board.filter(Boolean);
+  const units = vBoard().filter(Boolean);
   const cnt = traitCounts(units);
   const arr = Object.keys(cnt).map((t) => ({ t, n: cnt[t], k: tierOf(t, cnt[t]) })).sort((a, b) => b.k - a.k || b.n - a.n);
   $('traits').innerHTML = arr.length ? arr.map((e) => {
@@ -905,6 +961,7 @@ function renderTraits() {
     return `<div class="trait ${e.k >= 0 ? 'on' : ''} ${e.k === 0 ? 't2' : ''}"><b>${T.i} ${T.n} ${e.n}</b> <span class="sub">(${T.t.join('/')})</span>
       <div class="d">${e.k >= 0 ? T.d[e.k] : '다음: ' + T.d[0]}${e.k >= 0 && next ? '<br><span style="color:#777">다음 ' + next + ': ' + T.d[e.k + 1] + '</span>' : ''}</div></div>`;
   }).join('') : '<div class="sub">보드에 유닛이 없습니다.</div>';
+  $('traitBox').querySelector('h3').textContent = viewP() ? `시너지 · ${viewP().icon}${viewP().name}` : '시너지';
 }
 function renderShop() {
   $('shop').querySelectorAll('.card').forEach((n) => n.remove());
@@ -944,11 +1001,16 @@ function renderRank() {
   const dead = all.filter((p) => !p.alive).sort((a, b) => a.rank - b.rank);
   const row = (p, i, isDead) => {
     const opp = p.id > 0 && G.opp === p.id, col = p.hp < 30 ? '#e5484d' : p.hp < 60 ? '#e8b339' : '#46d369';
-    return `<div class="rk${p.id === 0 ? ' me' : ''}${opp ? ' opp' : ''}${isDead ? ' dead' : ''}" title="Lv.${p.level}${opp ? ' · 이번 상대' : ''}">` +
-      `<span class="n">${isDead ? p.rank : i + 1}</span><span class="nm">${opp ? '⚔️' : p.icon}${p.name}</span>` +
+    const lv = p.id > 0 && G.sims && G.sims.length ? G.sims.find((q) => q.a === p.id || q.b === p.id) : null;
+    const live2 = lv && !lv.done && G.phase !== 'plan' ? ` <small class="lv">⚔${lv.fighters.filter((f) => f.alive && f.team === (lv.a === p.id ? 0 : 1)).length}</small>` : '';
+    return `<div class="rk${p.id === 0 ? ' me' : ''}${opp ? ' opp' : ''}${isDead ? ' dead' : ''}${G.view === p.id ? ' vw' : ''}" data-id="${p.id}" title="Lv.${p.level}${opp ? ' · 이번 상대' : ''} · 클릭: 필드 보기">` +
+      `<span class="n">${isDead ? p.rank : i + 1}</span><span class="nm">${opp ? '⚔️' : p.icon}${p.name}${live2}</span>` +
       `<span class="hb"><i style="width:${p.hp}%;background:${col}"></i></span><b>${isDead ? '💀' : p.hp}</b></div>`;
   };
   $('rank').innerHTML = `<h3>순위 <span class="sub">생존 ${live.length}/8</span></h3>` + live.map((p, i) => row(p, i, false)).join('') + dead.map((p, i) => row(p, i, true)).join('');
+  $('rank').querySelectorAll('.rk:not(.dead)').forEach((n) => { n.onclick = () => setView(+n.dataset.id === G.view ? 0 : +n.dataset.id); });
+  const vt = $('viewTag');
+  if (vt) { const vp = viewP(); vt.style.display = vp ? 'block' : 'none'; if (vp) vt.textContent = `👁 관전: ${vp.icon}${vp.name} (HP ${Math.max(0, vp.hp)}) — 클릭하면 내 필드로 (Tab/Esc)`; }
 }
 const enemyCount = (e) => (e.list ? e.list.length : e.specs.length);
 function refresh() {
@@ -1108,26 +1170,27 @@ function draw() {
   }
   ctx.fillStyle = '#6b7599'; ctx.font = '11px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillText('벤치', BX, BY - 4);
+  const vb = vBoard(), vbn = vBench();
   if (plan || G.phase === 'over') {
     const dragId = G.drag ? G.drag.u.id : -1;
-    G.board.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'board', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
-    G.bench.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'bench', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
+    vb.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'board', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
+    vbn.forEach((u, i) => { if (u && u.id !== dragId) { const [x, y] = slotXY({ kind: 'bench', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
     if (plan) { // 적 영역 안내
       ctx.fillStyle = '#ffffff30'; ctx.font = '14px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(`상대 진영 — ${G.enemy ? G.enemy.name : ''}`, OX + COLS * CELL / 2, OY + 2 * CELL);
+      ctx.fillText(viewP() ? `${viewP().name}의 필드 (관전)` : `상대 진영 — ${G.enemy ? G.enemy.name : ''}`, OX + COLS * CELL / 2, OY + 2 * CELL);
     }
     if (G.drag) drawUnit(G.mouse.x, G.mouse.y, CH[G.drag.u.c], G.drag.u.star, { alpha: 0.9 });
     // 벤치의 승급 힌트는 생략
   } else {
     // 전투 중에도 벤치 유닛은 계속 표시
-    G.bench.forEach((u, i) => { if (u) { const [x, y] = slotXY({ kind: 'bench', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
+    vbn.forEach((u, i) => { if (u) { const [x, y] = slotXY({ kind: 'bench', i }); drawUnit(x + CELL / 2, y + CELL / 2, CH[u.c], u.star); } });
     // 전투 유닛
-    const list = G.fighters.filter((f) => f.alive || f.dieT > 0).sort((a, b) => a.y - b.y);
+    const list = vFighters().filter((f) => f.alive || f.dieT > 0).sort((a, b) => a.y - b.y);
     for (const f of list) {
       drawUnit(OX + f.x * CELL, OY + f.y * CELL, f.c, f.star, { hp: f.hp, maxhp: f.maxhp, mana: f.mana, maxMana: f.maxMana, team: f.team, shield: f.shield, flash: f.flash, stun: f.stun, alpha: f.alive ? 1 : Math.max(0, f.dieT / 0.5) });
     }
     // 이펙트
-    for (const e of G.fx) {
+    for (const e of vFx()) {
       const p = e.t / e.dur, px = OX + e.x * CELL, py = OY + e.y * CELL;
       ctx.save();
       if (e.k === 'num' || e.k === 'text') {
@@ -1164,7 +1227,7 @@ function slotAt(px, py) {
 // ---------- 입력 ----------
 function mpos(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * 560 / r.width, y: (e.clientY - r.top) * 540 / r.height }; }
 cv.addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || G.phase !== 'plan') return;
+  if (e.button !== 0 || G.phase !== 'plan' || G.view) return;
   const m = mpos(e), s = slotAt(m.x, m.y); if (!s) return;
   const u = getSlot(s); if (!u) return;
   G.drag = { u, from: s }; G.mouse = m; cv.style.cursor = 'grabbing';
@@ -1172,12 +1235,13 @@ cv.addEventListener('mousedown', (e) => {
 });
 cv.addEventListener('contextmenu', (e) => {
   e.preventDefault();
+  if (G.view) return;
   const m = mpos(e), s = slotAt(m.x, m.y); if (s && getSlot(s)) sellUnit(s);
 });
 window.addEventListener('mousemove', (e) => {
   const m = mpos(e); G.mouse = m;
   if (!G.drag && G.phase !== 'over') {
-    const s = slotAt(m.x, m.y), u = s && (G.phase === 'plan' || s.kind === 'bench') && getSlot(s);
+    const s = slotAt(m.x, m.y), u = s && (G.phase === 'plan' || s.kind === 'bench') && (G.view ? (s.kind === 'board' ? vBoard() : vBench())[s.i] : getSlot(s));
     if (u && (!G.hover || G.hover !== u.id)) { G.hover = u.id; showInfo(u.c, u.star); }
     else if (!u) G.hover = null;
   }
@@ -1192,9 +1256,13 @@ window.addEventListener('mouseup', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
+  if (k === 'tab') { e.preventDefault(); cycleView(); return; }
+  if (k === 'escape' && G.view) { setView(0); return; }
+  if (G.view && (k === 'o' || k === ' ')) { if (k === ' ') e.preventDefault(); if (k === 'o') return; }
   if (k === 'd') reroll(); else if (k === 'f') buyXp(); else if (k === 'o') optimizeBoard(); else if (k === ' ') { e.preventDefault(); startCombat(); }
 });
 $('btnReroll').onclick = reroll; $('btnXp').onclick = buyXp; $('btnGo').onclick = startCombat; $('btnAuto').onclick = autoFill; $('btnOpt').onclick = optimizeBoard; $('btnMoney').onclick = showMeTheMoney;
+$('viewTag').onclick = () => setView(0);
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
 const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
 $('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
@@ -1213,7 +1281,7 @@ function loop(now) {
     while (rem > 0 && G.phase === 'combat') { const s = Math.min(0.02, rem); stepCombat(s); rem -= s; }
     $('timerTxt').textContent = '⚔️ ' + Math.floor(G.ctime) + 's';
   } else if (G.phase === 'result') {
-    ageFx(dt); G.resultT -= dt; if (G.resultT <= 0) afterResult();
+    ageFx(dt); stepSims(dt * G.speed); G.resultT -= dt; if (G.resultT <= 0) afterResult();
     $('timerTxt').textContent = '';
   }
   draw();

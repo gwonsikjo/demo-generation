@@ -139,13 +139,13 @@ function pickUnit(e) { // 유닛 모델 우선, 없으면 바닥 칸
   for (const h of hits) { let n = h.object; while (n && !(n.userData && n.userData.uid)) n = n.parent; if (n) return n.userData.uid; }
   const p = worldAt(e), s = slotAtW(p), u = s && getSlot(s); return u ? u.id : null;
 }
-function findSlotById(id) { const e = allUnits().find((x) => x.u.id === id); return e ? { kind: e.kind, i: e.i, u: e.u } : null; }
+function findSlotById(id) { const e = viewUnits().find((x) => x.u.id === id); return e ? { kind: e.kind, i: e.i, u: e.u } : null; }
 
 // ----- 동기화 -----
 const planM = new Map(), fightM = new Map(), fxM = new Map();
 function clearMap(m) { for (const o of m.values()) disposeUnit(o); m.clear(); }
 function syncPlan(t, benchOnly) { // 전투 중에는 벤치 유닛만 표시 (보드 유닛은 전투 모델이 대신함)
-  const want = new Map(); allUnits().forEach((e) => { if (!benchOnly || e.kind === 'bench') want.set(e.u.id, e); });
+  const want = new Map(); viewUnits().forEach((e) => { if (!benchOnly || e.kind === 'bench') want.set(e.u.id, e); });
   for (const [id, o] of planM) if (!want.has(id) || o.star !== want.get(id).u.star) { disposeUnit(o); planM.delete(id); }
   for (const [id, e] of want) {
     let o = planM.get(id);
@@ -157,7 +157,9 @@ function syncPlan(t, benchOnly) { // 전투 중에는 벤치 유닛만 표시 (�
   }
 }
 function syncFight(dt, t) {
-  for (const f of G.fighters) if (!fightM.has(f)) {
+  const FS = vFighters();
+  for (const [f, o] of fightM) if (!FS.includes(f)) { disposeUnit(o); fightM.delete(f); }
+  for (const f of FS) if (!fightM.has(f)) {
     const o = buildUnit(f.c, f.star, f.team, true); o.lastCd = f.cd; o.anim = 0; o.rot = f.team === 0 ? Math.PI : 0; o.px = f.x; o.py = f.y; o.ph = Math.random() * 6;
     o.g.rotation.y = o.rot; scene.add(o.g); fightM.set(f, o);
   }
@@ -178,9 +180,9 @@ function syncFight(dt, t) {
   }
 }
 function syncFx() {
-  const live = new Set(G.fx);
+  const FXS = vFx(), live = new Set(FXS);
   for (const [e, o] of fxM) if (!live.has(e)) { scene.remove(o); if (o.material) o.material.dispose(); fxM.delete(e); }
-  for (const e of G.fx) {
+  for (const e of FXS) {
     let o = fxM.get(e), p = e.t / e.dur;
     if (!o) {
       if (e.k === 'num' || e.k === 'text') { o = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTex(e.text, e.col, e.k === 'text' ? 40 : 34), transparent: true, depthTest: false })); o.scale.set(e.k === 'text' ? 1.5 : 1.1, e.k === 'text' ? 0.38 : 0.28, 1); o.renderOrder = 20; }
@@ -268,7 +270,9 @@ function updateTiles(t) {
   });
   benchTiles.forEach((m, i) => tint(m, hs && hs.kind === 'bench' && hs.i === i ? 2 : sel && sel.kind === 'bench' && sel.i === i && !dragging ? 4 : dragging ? 1 : 0));
 }
+let lastView = 0;
 function render3d(dt, t) {
+  if (lastView !== G.view) { lastView = G.view; clearMap(planM); clearMap(fightM); for (const [, o] of fxM) { scene.remove(o); if (o.material) o.material.dispose(); } fxM.clear(); }
   if (G.phase === 'plan' || G.phase === 'over') { if (fightM.size) clearMap(fightM); syncPlan(t, false); }
   else { syncPlan(t, true); syncFight(dt, t); }
   syncFx(); syncRec(t); updateTiles(t);
@@ -281,14 +285,14 @@ function render3d(dt, t) {
 // ---------- 입력 ----------
 const dom = renderer.domElement;
 dom.addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || G.phase !== 'plan') return;
+  if (e.button !== 0 || G.phase !== 'plan' || G.view) return;
   const id = pickUnit(e); if (id == null) { G.rec = null; return; }
   const s = findSlotById(id); if (!s) return;
   G.drag = { u: s.u, from: { kind: s.kind, i: s.i }, sx: e.clientX, sy: e.clientY }; G.mw = worldAt(e); dom.style.cursor = 'grabbing';
   $('sell').classList.add('show'); $('sell').textContent = `여기에 놓아서 판매 (+${sellValue(s.u)}💰)`;
 });
 dom.addEventListener('contextmenu', (e) => {
-  e.preventDefault(); if (G.phase !== 'plan') return;
+  e.preventDefault(); if (G.phase !== 'plan' || G.view) return;
   const id = pickUnit(e), s = id != null && findSlotById(id); if (s) sellUnit({ kind: s.kind, i: s.i });
 });
 window.addEventListener('mousemove', (e) => {
@@ -313,9 +317,13 @@ window.addEventListener('mouseup', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
+  if (k === 'tab') { e.preventDefault(); cycleView(); return; }
+  if (k === 'escape' && G.view) { setView(0); return; }
+  if (G.view && k === 'o') return;
   if (k === 'd') reroll(); else if (k === 'f') buyXp(); else if (k === 'o') optimizeBoard(); else if (k === ' ') { e.preventDefault(); startCombat(); }
 });
 $('btnReroll').onclick = reroll; $('btnXp').onclick = buyXp; $('btnGo').onclick = startCombat; $('btnAuto').onclick = autoFill; $('btnOpt').onclick = optimizeBoard; $('btnMoney').onclick = showMeTheMoney;
+$('viewTag').onclick = () => setView(0);
 $('btnLock').onclick = () => { G.locked = !G.locked; refresh(); };
 const SPEEDS = [1, 2, 3, 5, 10]; // 배속 단계 (최대 10배속)
 $('btnSpeed').onclick = () => { G.speed = SPEEDS[(SPEEDS.indexOf(G.speed) + 1) % SPEEDS.length]; $('btnSpeed').textContent = '속도 x' + G.speed; };
@@ -334,7 +342,7 @@ function loop(now) {
     while (rem > 0 && G.phase === 'combat') { const s = Math.min(0.02, rem); stepCombat(s); rem -= s; }
     $('timerTxt').textContent = '⚔️ ' + Math.floor(G.ctime) + 's';
   } else if (G.phase === 'result') {
-    ageFx(dt); G.resultT -= dt; if (G.resultT <= 0) afterResult();
+    ageFx(dt); stepSims(dt * G.speed); G.resultT -= dt; if (G.resultT <= 0) afterResult();
     $('timerTxt').textContent = '';
   }
   render3d(dt, clock);
