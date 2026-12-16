@@ -11,6 +11,7 @@ head = head.replace('</style>', `#app{width:1330px}
 #left{height:560px;width:200px}
 #right{width:300px}
 #info{height:380px}
+#log{height:172px}
 #gl{width:780px;height:560px;border:1px solid #2a3350;border-radius:8px;overflow:hidden;background:#0c1018}
 #gl canvas{display:block;cursor:grab;border:0;border-radius:0}
 #banner{top:230px}

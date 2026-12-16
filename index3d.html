@@ -34,7 +34,7 @@ body{background:#0b0e14;color:#e8eaf0;font-family:'Malgun Gothic','Apple SD Goth
 .rk.dead{opacity:.45}
 #right{width:330px;display:flex;flex-direction:column;gap:8px}
 #info{padding:10px;height:290px;overflow:auto;line-height:1.5}
-#log{padding:10px;flex:1;overflow:auto;font-size:12px;line-height:1.6;color:#aab2c8}
+#log{padding:10px;flex:none;height:240px;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;font-size:12px;line-height:1.6;color:#aab2c8}
 #center{position:relative}
 canvas{display:block;background:#10141d;border:1px solid #2a3350;border-radius:8px;cursor:grab}
 h3{font-size:13px;margin-bottom:6px;color:#aab6e0}
@@ -94,6 +94,7 @@ button.go:hover{background:#3a9962}
 #left{height:560px;width:200px}
 #right{width:300px}
 #info{height:380px}
+#log{height:172px}
 #gl{width:780px;height:560px;border:1px solid #2a3350;border-radius:8px;overflow:hidden;background:#0c1018}
 #gl canvas{display:block;cursor:grab;border:0;border-radius:0}
 #banner{top:230px}
@@ -283,7 +284,7 @@ const getSlot = (s) => (s.kind === 'board' ? G.board[s.i] : G.bench[s.i]);
 const setSlot = (kind, i, u) => { (kind === 'board' ? G.board : G.bench)[i] = u; };
 const boardCount = () => G.board.filter(Boolean).length;
 const sellValue = (u) => { const c = CH[u.c]; return c.cost * Math.pow(3, u.star - 1) - (u.star > 1 ? 1 : 0); };
-function log(t) { if (G.quiet) return; G.logs.push(t); if (G.logs.length > 40) G.logs.shift(); if (typeof onLog === 'function') onLog(); }
+function log(t) { if (G.quiet) return; G.logs.push(t); if (G.logs.length > 300) G.logs.shift(); if (typeof onLog === 'function') onLog(); }
 
 // ---------- 상점/경제 ----------
 function rollCost(level) {
@@ -994,7 +995,7 @@ function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1600);
 }
-function onLog() { const l = $('log'); l.innerHTML = '<h3>로그</h3>' + G.logs.slice(-14).reverse().map((s) => `<div>${s}</div>`).join(''); }
+function onLog() { const l = $('log'); l.innerHTML = '<h3>로그</h3>' + G.logs.slice().reverse().map((s) => `<div>${s}</div>`).join(''); }
 function showOverlay(win) {
   $('ovTitle').textContent = win ? '🏆 1위! 우승' : `💀 ${G.place}위 탈락`;
   $('ovSub').textContent = win ? `8명 중 1위 — ${G.round}라운드까지 살아남았습니다!` : `8명 중 ${G.place}위 · 라운드 ${G.round}에서 ${G.hp <= 0 ? '탈락' : '종료'}`;
