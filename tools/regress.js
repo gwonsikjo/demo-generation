@@ -6,7 +6,7 @@ const EXPORTS = `return {G,CH,BYCOST,CREEP0,COLS,ROWS,BENCH_N,MAX_ROUND,ODDS,PF,
   newUnit,resetGame,buyShop,reroll,buyXp,gainXp,mergeAll,sellUnit,sellValue,moveUnit,autoFill,optimizeBoard,showMeTheMoney,
   boardCount,allUnits,boardList,creepList,teamFighters,initFight,stepFight,simulate,startCombat,stepCombat,afterResult,
   incomeStep,nextRound,aiTurn,withPlayer,planMatches,resolveRound,processEliminations,applyAI,aliveAIs,genEnemy,
-  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,
+  oddsHtml,dexHtml,synHtml,oddsLineHtml,renderRank,PATCHES,CH_BASE,applyPatch,patchHtml,patchMarkdown,get PV(){return PATCH_V;},
   hook(n,f){ if(n==='toast') toast=f; else if(n==='showOverlay') showOverlay=f; }};`;
 const js = html.match(/<script>([\s\S]*)<\/script>/)[1].replace('//__EXPORT__', EXPORTS);
 
@@ -460,6 +460,67 @@ T('synHtml: 9개 시너지 + 22종 유닛 모두 등장', () => {
 });
 T('renderRank/refresh 가 8인 상태(탈락자 포함)에서 예외 없이 동작', () => {
   fresh(70); G.ai[0].alive = false; G.ai[0].rank = 8; G.ai[1].hp = -3; G.hp = 0; G.place = 7; G.opp = 3; A.renderRank(); G.quiet = false;
+});
+
+section('패치');
+// 기대값은 구현과 별개로 다시 계산한다 (누적 적용)
+function expectedStats(v) {
+  const last = A.PATCHES.findIndex((p) => p.v === v);
+  return A.CH_BASE.slice(0, A.CREEP0).map((b) => {
+    const c = Object.assign({}, b);
+    for (let pi = 0; pi <= last; pi++) {
+      const p = A.PATCHES[pi];
+      for (const ch of [p.tiers[b.cost], p.units[b.name]]) if (ch) for (const k in ch) {
+        if (k === 'as') c.as = Math.round((c.as + ch.as) * 100) / 100;
+        else if (k === 'mana') c.mana = Math.max(20, c.mana + ch.mana);
+        else if (k === 'armor') c.armor += ch.armor;
+        else c[k] = Math.max(1, Math.round(c[k] * (1 + ch[k] / 100)));
+      }
+    }
+    return c;
+  });
+}
+for (const p of A.PATCHES) T(`패치 ${p.v}: 22종 능력치가 누적 기대값과 일치`, () => {
+  A.applyPatch(p.v); eq(A.PV, p.v);
+  expectedStats(p.v).forEach((e, i) => { for (const k of ['hp', 'ad', 'sp', 'as', 'armor', 'mana']) eq(CH[i][k], e[k], `${e.name}.${k}`); });
+});
+T('패치: 1.0 으로 되돌리면 기본 능력치 그대로, 크립(몬스터)은 어떤 패치에도 불변', () => {
+  A.applyPatch('1.2'); A.applyPatch('1.0');
+  A.CH_BASE.forEach((b, i) => eq(CH[i], b, b.name));
+  A.applyPatch('1.2'); for (let i = A.CREEP0; i < CH.length; i++) eq(CH[i].hp, 300);
+});
+T('패치: 변경된 유닛만 바뀐다 (1.0 -> 1.2 에서 변경 없는 유닛은 동일)', () => {
+  const last = A.PATCHES[A.PATCHES.length - 1], names = new Set();
+  A.PATCHES.forEach((p) => Object.keys(p.units).forEach((n) => names.add(n)));
+  A.applyPatch(last.v);
+  A.CH_BASE.slice(0, A.CREEP0).forEach((b, i) => {
+    const touched = names.has(b.name) || A.PATCHES.some((p) => p.tiers[b.cost]);
+    if (!touched) eq(CH[i], b, b.name);
+  });
+});
+T('패치: 전투 유닛(fighter)에 패치된 체력/공격력이 반영된다', () => {
+  for (const v of ['1.0', '1.1', '1.2']) {
+    A.applyPatch(v); fresh(); const ci = 0, f = A.teamFighters([{ s: { c: ci, star: 1 }, x: 3, y: 5 }], 0)[0];
+    eq(Math.round(f.maxhp), CH[ci].hp, v + ' hp'); eq(Math.round(f.ad), CH[ci].ad, v + ' ad');
+  }
+  A.applyPatch('1.0'); fresh(); const a = A.teamFighters([{ s: { c: 0, star: 1 }, x: 3, y: 5 }], 0)[0].maxhp;
+  A.applyPatch('1.1'); const b = A.teamFighters([{ s: { c: 0, star: 1 }, x: 3, y: 5 }], 0)[0].maxhp;
+  ok(b > a, '1.1 에서 1코스트 체력 상향');
+});
+T('패치: 패치 전환 후에도 게임 진행(전투 시뮬레이션)에 문제 없음', () => {
+  for (const v of ['1.0', '1.1', '1.2']) { A.applyPatch(v); fresh(7); const r = A.simulate([{ s: { c: 3, star: 1 }, x: 3, y: 5 }], [{ s: { c: 4, star: 1 }, x: 3, y: 2 }]); ok(typeof r.win === 'boolean', v); }
+});
+T('패치: 패치노트 화면에 모든 변경 유닛/등급이 표시된다', () => {
+  for (const p of A.PATCHES) {
+    A.applyPatch(p.v); const h = A.patchHtml(); ok(h.includes(p.title) && h.includes(p.date), p.v + ' 제목/날짜');
+    Object.keys(p.units).forEach((n) => ok(h.includes(n), p.v + ' ' + n));
+    Object.keys(p.tiers).forEach((n) => ok(h.includes(n + '코스트'), p.v + ' ' + n + '코스트'));
+  }
+});
+T('패치: PATCHNOTES.md 가 PATCHES 와 동기화되어 있다 (node tools/patchnotes.js)', () => {
+  const f = path.join(__dirname, '..', 'PATCHNOTES.md');
+  ok(fs.existsSync(f), 'PATCHNOTES.md 없음');
+  eq(fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n'), A.patchMarkdown());
 });
 
 console.log(`\n결과: ${pass} PASS, ${fail} FAIL (총 ${pass + fail})`);

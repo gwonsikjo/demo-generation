@@ -212,12 +212,13 @@ const CREEP0 = CH.length;
   CH.push({ name: n, emoji: e, cost: 0, origin: null, cls: null, hp: 300, ad: 28, as: 0.7, range: 1, armor: 10, mana: 9999, start: 0, ab: 'nuke', sp: 0 }));
 
 // ---------- 패치 (유닛 등급=코스트별/유닛별 밸런스 조정, TFT 패치노트처럼 누적 적용) ----------
+// 패치를 추가하면: 이 배열 끝에 항목 추가 → node tools/patchnotes.js 로 PATCHNOTES.md 갱신 → node tools/regress.js 로 검증
 // tiers: 코스트 전체 조정, units: 유닛 개별 조정. hp/ad/sp 는 % 증감, as/armor/mana 는 수치 증감
 const PATCHES = [
-  { v: '1.0', title: '출시 버전', tiers: {}, units: {} },
-  { v: '1.1', title: '초반 유닛 강화 · 5코스트 약화', tiers: { 1: { hp: 8, ad: 6 }, 2: { hp: 4 }, 5: { hp: -6, ad: -5 } },
+  { v: '1.0', date: '2026-12-16', title: '출시 버전', tiers: {}, units: {} },
+  { v: '1.1', date: '2026-12-16', title: '초반 유닛 강화 · 5코스트 약화', tiers: { 1: { hp: 8, ad: 6 }, 2: { hp: 4 }, 5: { hp: -6, ad: -5 } },
     units: { '화염검사': { ad: 5 }, '숲엘프': { as: 0.05 }, '마왕': { sp: -8 } } },
-  { v: '1.2', title: '3~4코스트 조정 · 지원 유닛 상향', tiers: { 3: { hp: -4 }, 4: { ad: 5, hp: 3 } },
+  { v: '1.2', date: '2026-12-16', title: '3~4코스트 조정 · 지원 유닛 상향', tiers: { 3: { hp: -4 }, 4: { ad: 5, hp: 3 } },
     units: { '나무정령': { hp: 8 }, '숲요정': { sp: 10 }, '유니콘': { mana: -5 }, '빙룡': { ad: 6 }, '박쥐': { as: -0.05 } } }
 ];
 const CH_BASE = CH.map((c) => Object.assign({}, c));
@@ -1188,6 +1189,20 @@ function patchChg(ch) {
     return `<span style="color:${good ? '#5fe08a' : '#ff7b7b'}">${PK[k]} ${good ? '▲' : '▼'} ${v > 0 ? '+' : ''}${v}${pct ? '%' : ''}</span>`;
   }).join(' · ');
 }
+function patchMarkdown() { // PATCHNOTES.md 내용 (PATCHES 에서 자동 생성)
+  const txt = (ch) => Object.keys(ch).map((k) => { const v = ch[k], pct = !(k === 'as' || k === 'mana' || k === 'armor'); return `${PK[k]} ${v > 0 ? '+' : ''}${v}${pct ? '%' : ''}`; }).join(', ');
+  let o = '# 택틱스 아레나 패치노트\n\n> `index.html` 의 `PATCHES` 에서 자동 생성됩니다 (`node tools/patchnotes.js`). 직접 수정하지 마세요. 패치는 누적 적용됩니다.\n';
+  for (const p of PATCHES.slice().reverse()) {
+    o += `\n## 패치 ${p.v} — ${p.title} (${p.date})\n\n`;
+    const lines = [];
+    for (let n = 1; n <= 5; n++) {
+      if (p.tiers[n]) lines.push(`- **${n}코스트 전체**: ${txt(p.tiers[n])}`);
+      for (const i of BYCOST[n]) if (p.units[CH[i].name]) lines.push(`- ${CH[i].emoji} ${CH[i].name} (${n}코스트): ${txt(p.units[CH[i].name])}`);
+    }
+    o += lines.length ? lines.join('\n') + '\n' : '- 변경 없음 (기본 능력치)\n';
+  }
+  return o;
+}
 function patchHtml() {
   const sel = PATCHES.find((p) => p.v === PATCH_V);
   const tabs = PATCHES.map((p) => `<button class="cbx${p.v === PATCH_V ? ' on' : ''}" data-p="${p.v}">패치 ${p.v}</button>`).join(' ');
@@ -1202,7 +1217,7 @@ function patchHtml() {
   }
   return `<div class="sub" style="margin-bottom:6px">패치를 고르면 그 버전까지의 변경이 누적 적용됩니다. 진행 중인 게임에도 즉시 반영됩니다 (다음 전투부터). 모든 AI에게도 똑같이 적용됩니다.</div>
     <div style="margin-bottom:8px">${tabs}</div>
-    <div><b>패치 ${sel.v} — ${sel.title}</b> <span class="sub">(현재 적용 중)</span></div>${body}`;
+    <div><b>패치 ${sel.v} — ${sel.title}</b> <span class="sub">${sel.date}</span> <span class="sub">(현재 적용 중)</span></div>${body}`;
 }
 function modalTab(t) {
   G.mtab = t;
