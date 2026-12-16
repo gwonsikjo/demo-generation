@@ -430,7 +430,7 @@ function bestSubset(units, k) {
 function layoutUnits(units) { // 탱커 -> 전사 -> 치유 -> 궁수 -> 마법사 -> 암살자 순으로 가장 좋은 빈 칸을 배정
   const order = { Guardian: 0, Warrior: 1, Healer: 2, Archer: 3, Mage: 4, Assassin: 5 };
   const hp = (u) => CH[u.c].hp * HM[u.star - 1];
-  const sorted = units.slice().sort((a, b) => (order[roleOf(CH[a.c])] ?? 9) - (order[roleOf(CH[b.c])] ?? 9) || hp(b) - hp(a));
+  const sorted = units.slice().sort((a, b) => (order[roleOf(CH[a.c])] ?? 9) - (order[roleOf(CH[b.c])] ?? 9) || hp(b) - hp(a) || a.c - b.c || b.star - a.star); // 동점이면 종류 순으로 고정 (입력 순서에 따라 배치가 흔들리지 않게)
   const used = new Set(), res = [];
   for (const u of sorted) { const idx = bestTile(CH[u.c], (i) => !used.has(i)); if (idx >= 0) { used.add(idx); res.push({ u, idx }); } }
   return res;
@@ -439,7 +439,7 @@ function optimizeBoard() {
   if (G.phase !== 'plan') return;
   const all = allUnits().map((e) => e.u);
   if (!all.length) return toast('배치할 유닛이 없습니다');
-  const sig = () => G.board.map((u) => (u ? u.id : 0)).join() + '|' + G.bench.map((u) => (u ? u.id : 0)).join();
+  const sig = () => G.board.map((u) => (u ? u.c + '_' + u.star : 0)).join() + '|' + G.bench.map((u) => (u ? u.c + '_' + u.star : 0)).join(); // 같은 유닛끼리 자리만 바뀐 경우는 변화로 보지 않음
   const before = sig();
   const field = bestSubset(all, G.level);
   const rest = all.filter((u) => !field.includes(u)).sort((a, b) => unitPower(b) - unitPower(a));
@@ -700,7 +700,7 @@ function afterResult() {
   finishSims();            // 아직 끝나지 않은 다른 대결은 여기서 마무리
   logRoundResults();
   processEliminations(G.aliveBefore || aliveAIs().length + 1);
-  if (G.hp <= 0) { G.hp = 0; return gameOver(false); }
+  if (G.hp <= 0) { G.hp = 0; return gameOver(G.place === 1); } // 마지막 AI 와 동시 탈락했지만 체력이 더 높아 1위인 경우도 있음
   if (!aliveAIs().length) { G.place = 1; return gameOver(true); }
   if (G.round >= MAX_ROUND) { G.place = 1 + aliveAIs().filter((p) => p.hp > G.hp).length; return gameOver(G.place === 1); }
   if (G.view > 0 && !G.ai[G.view - 1].alive) G.view = 0;
@@ -919,6 +919,14 @@ function stepSims(dt) {
 function finishSims() {
   for (const s of G.sims || []) { let n = 0; while (!s.done && n++ < 1300) stepSim(s, 0.05); if (!s.done) finishSim(s, { win: false, a0: 0, a1: 1 }); }
 }
+// 한 번에 라운드 전체를 처리 (화면 없이 돌리는 도구/테스트용). 실제 게임은 buildSims/stepSims/finishSims 로 실시간 진행한다
+function resolveRound(humanWin, myAlive) {
+  const aliveBefore = aliveAIs().length + 1;
+  if (G.round > 3 && G.opp > 0) applyAI(G.ai[G.opp - 1], !humanWin, myAlive);
+  G.sims = buildSims(); finishSims(); G.sims = [];
+  logRoundResults();
+  processEliminations(aliveBefore);
+}
 function logRoundResults() { // 사람의 전투 이후, 이번 라운드 다른 대결 결과를 한 줄로 요약
   if (G.round <= 3) return;
   const parts = [];
@@ -933,7 +941,7 @@ function logRoundResults() { // 사람의 전투 이후, 이번 라운드 다른
 }
 function processEliminations(aliveBefore) { // 이번 라운드에 체력이 0 이하가 된 플레이어들을 체력이 낮은 순으로 순위 확정
   const dying = G.ai.filter((p) => p.alive && p.hp <= 0).map((p) => ({ p, hp: p.hp }));
-  if (G.hp <= 0) dying.push({ p: null, hp: G.hp });
+  if (G.hp <= 0 && !G.place) dying.push({ p: null, hp: G.hp });
   dying.sort((a, b) => a.hp - b.hp);
   let rank = aliveBefore;
   for (const d of dying) {
